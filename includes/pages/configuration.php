@@ -12,6 +12,7 @@ $relatedDocs = is_array($data['related_docs'] ?? null) ? $data['related_docs'] :
 $serverMeta = is_array($data['server_meta'] ?? null) ? $data['server_meta'] : $fog->serverMeta();
 $settingsError = (string)($data['settings_error'] ?? '');
 $cfg = Auth::currentConfig();
+$accounts = Auth::accountList();
 $isDemo = $fog->isDemoMode();
 $h = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 ?>
@@ -46,6 +47,7 @@ $h = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             <div class="fc-subnav-title">CONFIGURATION</div>
             <div class="fc-subnav-list" id="configSectionList">
                 <button type="button" class="fc-subnav-item is-active" data-section="connection">Dashboard connection</button>
+                <button type="button" class="fc-subnav-item" data-section="accounts">Dashboard accounts <span class="fx-count"><?= count($accounts) ?></span></button>
                 <?php foreach ($sections as $sec): ?>
                     <button type="button" class="fc-subnav-item" data-section="<?= $h($sec['slug']) ?>">
                         <?= $h($sec['label']) ?> <span class="fx-count"><?= count($sec['settings']) ?></span>
@@ -84,10 +86,43 @@ $h = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     <div class="fx-span-2 fx-btn-row">
                         <button type="button" class="btn btn-secondary" id="btnTestConnection">Otestovat připojení</button>
                         <button type="button" class="btn btn-primary" id="btnSaveConnection">Uložit připojení</button>
-                        <button type="button" class="btn btn-secondary" id="btnChangePassword">Změnit heslo do dashboardu</button>
                     </div>
                     <div class="fx-span-2 fx-result" id="connectionResult" hidden></div>
                 </form>
+            </div>
+
+            <!-- Účty pro přihlášení do dashboardu -->
+            <div class="card fc-panel" data-panel="accounts" id="accounts" hidden>
+                <div class="card-header">
+                    <span class="card-title">Dashboard accounts</span>
+                    <button type="button" class="btn btn-primary" id="btnAddAccount">Přidat účet</button>
+                </div>
+                <p class="fx-accounts-intro">
+                    Účty pro přihlášení do tohoto dashboardu (nejsou to uživatelé FOG serveru).
+                    Postup: vytvořte si vlastní účet, odhlaste se, přihlaste se jím a výchozí účet <strong>admin</strong> smažte.
+                    Zapomenuté heslo: na serveru smažte soubor <code>accounts.local.php</code> – znovu pak platí admin / admin.
+                </p>
+                <table class="fi-table fx-accounts-table">
+                    <thead><tr><th>Účet</th><th>Vytvořen</th><th></th></tr></thead>
+                    <tbody>
+                    <?php foreach ($accounts as $acc): ?>
+                        <tr>
+                            <td>
+                                <strong class="fg-mono"><?= $h($acc['name']) ?></strong>
+                                <?php if ($acc['current']): ?><span class="fx-tag fx-tag--ok">přihlášen(a)</span><?php endif; ?>
+                                <?php if ($acc['default']): ?><span class="fx-tag fx-tag--danger">výchozí heslo</span><?php endif; ?>
+                            </td>
+                            <td class="fg-mono"><?= $h($acc['created'] !== '' ? $acc['created'] : '—') ?></td>
+                            <td>
+                                <div class="fx-btn-row">
+                                    <button type="button" class="btn btn-secondary" data-account-pass="<?= $h($acc['name']) ?>" data-current="<?= $acc['current'] ? '1' : '0' ?>">Změnit heslo</button>
+                                    <button type="button" class="btn btn-secondary fx-text-danger" data-account-del="<?= $h($acc['name']) ?>" <?= ($acc['current'] || count($accounts) <= 1) ? 'disabled title="Přihlášený nebo poslední účet nelze smazat"' : '' ?>>Smazat</button>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
             </div>
 
             <!-- Globální nastavení FOG -->
@@ -272,13 +307,31 @@ document.addEventListener("DOMContentLoaded", function () {
         e.target.disabled = false;
         if (r.ok) setTimeout(() => location.reload(), 1200);
     });
-    document.getElementById('btnChangePassword')?.addEventListener('click', () => {
-        UI.apiForm('Heslo do dashboardu', 'change_password', [
-            { name: 'current', label: 'Současné heslo', type: 'password', required: true },
-            { name: 'password', label: 'Nové heslo (min. 8 znaků)', type: 'password', required: true },
-        ], {}, { submitLabel: 'Změnit heslo', reload: false });
+    // Účty dashboardu
+    const passFields = [
+        { name: 'password', label: 'Nové heslo (min. 8 znaků)', type: 'password', required: true },
+        { name: 'password2', label: 'Nové heslo znovu', type: 'password', required: true },
+    ];
+    document.getElementById('btnAddAccount')?.addEventListener('click', () => {
+        UI.apiForm('Nový účet do dashboardu', 'account_create', [
+            { name: 'name', label: 'Uživatelské jméno', type: 'text', required: true, placeholder: 'např. jnovak' },
+            { name: 'password', label: 'Heslo (min. 8 znaků)', type: 'password', required: true },
+            { name: 'password2', label: 'Heslo znovu', type: 'password', required: true },
+        ], {}, { submitLabel: 'Vytvořit účet' });
     });
+    document.querySelectorAll('[data-account-pass]').forEach((btn) => btn.addEventListener('click', () => {
+        const name = btn.dataset.accountPass;
+        const fields = btn.dataset.current === '1'
+            ? [{ name: 'current', label: 'Současné heslo', type: 'password', required: true }, ...passFields]
+            : passFields;
+        UI.apiForm('Změnit heslo · ' + name, 'account_password', fields, { name }, { submitLabel: 'Změnit heslo' });
+    }));
+    document.querySelectorAll('[data-account-del]').forEach((btn) => btn.addEventListener('click', () => {
+        const name = btn.dataset.accountDel;
+        UI.confirmApi('Smazat účet', `Opravdu smazat účet <strong>${UI.esc(name)}</strong>? Tímto účtem se pak už nepůjde přihlásit.`, 'account_delete', { name }, { danger: true, submitLabel: 'Smazat účet' });
+    }));
 
-    if (location.hash === '#connection') showSection('connection');
+    if (location.hash === '#accounts') showSection('accounts');
+    else if (location.hash === '#connection') showSection('connection');
 });
 </script>

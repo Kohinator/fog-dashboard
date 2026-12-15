@@ -37,7 +37,8 @@ if (!defined('FOG_VERIFY_SSL')) {
 if (!defined('FOG_TIMEOUT')) {
     define('FOG_TIMEOUT', 10);
 }
-// Přihlášení do dashboardu (heslo se nastaví při prvním spuštění).
+// Účty dashboardu jsou v accounts.local.php (spravují se v GUI: FOG configuration → Dashboard accounts).
+// Na začátku platí výchozí účet admin / admin. Tyto dvě hodnoty slouží jen k převodu účtu ze starší verze.
 if (!defined('DASHBOARD_USER')) {
     define('DASHBOARD_USER', 'admin');
 }

@@ -94,18 +94,10 @@ try {
             }
             return ['ok' => true, 'message' => 'Připojení uloženo.' . ($changes['USE_DEMO_DATA'] ? ' Demo režim je zapnutý.' : ' Dashboard teď používá živá data z FOG.')];
         })(),
-        'change_password' => (static function () use ($input): array {
-            $current = (string)($input['current'] ?? '');
-            $new = (string)($input['password'] ?? '');
-            if (!password_verify($current, (string)DASHBOARD_PASSWORD_HASH)) {
-                return ['ok' => false, 'message' => 'Současné heslo nesouhlasí.'];
-            }
-            if (strlen($new) < 8) {
-                return ['ok' => false, 'message' => 'Nové heslo musí mít alespoň 8 znaků.'];
-            }
-            $ok = Auth::saveLocalConfig(['DASHBOARD_PASSWORD_HASH' => password_hash($new, PASSWORD_DEFAULT)]);
-            return $ok ? ['ok' => true, 'message' => 'Heslo do dashboardu bylo změněno.'] : ['ok' => false, 'message' => 'Nelze zapsat config.local.php.'];
-        })(),
+        // --- účty dashboardu ---
+        'account_create' => Auth::createAccount($str('name'), (string)($input['password'] ?? ''), (string)($input['password2'] ?? '')),
+        'account_delete' => Auth::deleteAccount($str('name')),
+        'account_password' => Auth::setPassword($str('name'), (string)($input['password'] ?? ''), (string)($input['password2'] ?? ''), (string)($input['current'] ?? '')),
 
         // --- hosty ---
         'host_create' => $fog->createHost($str('name'), $str('mac'), $int('image_id'), $int('group_id'), $str('description')),
