@@ -17,54 +17,8 @@ $availableImages = $data['images'];
 $flashMessage = null;
 $flashType = 'success';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
-    $action = (string)$_POST['action'];
-
-    if ($action === 'create_group') {
-        $newName = trim((string)($_POST['group_name'] ?? ''));
-        $newDesc = trim((string)($_POST['group_description'] ?? ''));
-        $newImage = trim((string)($_POST['group_image'] ?? 'Win11-Edu-24H2'));
-
-        $res = $fogClient->createGroup($newName, $newDesc);
-        $flashMessage = $res['message'];
-        $flashType = $res['ok'] ? 'success' : 'error';
-
-        if ($res['ok'] && $newName !== '') {
-            if ($isDemoMode) {
-                array_unshift($groups, [
-                    'id' => count($groups) + 1,
-                    'name' => $newName,
-                    'subnet' => '10.0.' . (130 + count($groups)) . '.0/24',
-                    'hosts_count' => 0,
-                    'status' => 'idle',
-                    'status_label' => 'Idle',
-                    'detail_status_label' => 'All hosts idle',
-                    'image' => $newImage,
-                    'snapins_count' => 0,
-                    'printer' => 'None',
-                    'members' => [],
-                ]);
-                $summary['total_groups'] = (int)$summary['total_groups'] + 1;
-            } else {
-                $data = $fogClient->getGroupsData();
-                $summary = $data['summary'];
-                $groups = $data['groups'];
-            }
-        }
-    } elseif ($action === 'deploy_group') {
-        $groupId = (int)($_POST['target_group_id'] ?? 0);
-        $groupName = trim((string)($_POST['target_group_name'] ?? 'Group'));
-
-        $res = $fogClient->deployGroup($groupId);
-        $flashMessage = $res['ok']
-            ? "Deployment task queued for \"{$groupName}\"."
-            : $res['message'];
-        $flashType = $res['ok'] ? 'success' : 'error';
-    }
-}
-
 $selectedGroup = $groups[0] ?? null;
-$serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_URL_HOST) ?: '10.0.0.1') : '10.0.0.1';
+$serverMeta = $fogClient->serverMeta();
 ?>
 
 <div class="fg-page">
@@ -80,12 +34,7 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
   </div>
   <?php endif; ?>
 
-  <?php if ($flashMessage !== null): ?>
-  <div class="fg-flash fg-flash--<?= htmlspecialchars($flashType, ENT_QUOTES, 'UTF-8') ?>" id="fgFlashBanner">
-    <span><?= htmlspecialchars($flashMessage, ENT_QUOTES, 'UTF-8') ?></span>
-    <button type="button" class="fg-flash-close" onclick="document.getElementById('fgFlashBanner').remove()">✕</button>
-  </div>
-  <?php endif; ?>
+  
 
   <!-- 2. HEADER -->
   <div class="fg-header">
@@ -100,7 +49,7 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
         </svg>
         <span>Export groups</span>
       </button>
-      <button type="button" class="fg-btn fg-btn-primary" id="fgOpenCreateModal">
+      <button type="button" class="fg-btn fg-btn-primary" data-fog-action="createGroup">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
           <path d="M1 8H8M8 8H15M8 8V1M8 8V15" stroke="white" stroke-width="1.8" stroke-linecap="round"/>
         </svg>
@@ -180,6 +129,7 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
       </div>
 
       <div class="fg-cards-grid" id="fgCardsGrid">
+        <?php if ($groups === []): ?><div class="fx-empty">No groups yet. Click <strong>Create group</strong>.</div><?php endif; ?>
         <?php foreach ($groups as $index => $group): ?>
           <?php
             $status = (string)($group['status'] ?? 'idle');
@@ -255,7 +205,7 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
       <div class="fg-panel-card">
         <div class="fg-panel-head">
           <h2 class="fg-panel-title" id="fgDetailName"><?= htmlspecialchars((string)$selectedGroup['name'], ENT_QUOTES, 'UTF-8') ?></h2>
-          <a href="?page=hosts" class="fg-panel-link">Edit group ↗</a>
+          <a href="#" class="fg-panel-link" data-fog-action="editGroup" data-fog-from="fogSelectedGroup">Edit group ↗</a>
         </div>
 
         <div>
@@ -284,24 +234,27 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
           </div>
         </div>
 
-        <form method="POST" class="fg-deploy-form">
-          <input type="hidden" name="action" value="deploy_group">
-          <input type="hidden" name="target_group_id" id="fgDeployTargetId" value="<?= (int)$selectedGroup['id'] ?>">
-          <input type="hidden" name="target_group_name" id="fgDeployTargetName" value="<?= htmlspecialchars((string)$selectedGroup['name'], ENT_QUOTES, 'UTF-8') ?>">
-          <button type="submit" class="fg-btn fg-btn-primary">
+        <div class="fg-deploy-form">
+          <button type="button" class="fg-btn fg-btn-primary" data-fog-action="deployGroup" data-fog-from="fogSelectedGroup">
             <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
               <path d="M3.25 2.25L10.25 6.5L3.25 10.75V2.25Z" stroke="white" stroke-width="1.4" stroke-linejoin="round"/>
             </svg>
             <span>Deploy to group</span>
           </button>
-        </form>
+        </div>
+        <div class="fx-btn-row">
+          <button type="button" class="btn-sub" data-fog-action="groupAddHosts" data-fog-from="fogSelectedGroup">Add hosts</button>
+          <button type="button" class="btn-sub" data-fog-action="groupSetImage" data-fog-from="fogSelectedGroup">Set image</button>
+          <button type="button" class="btn-sub" data-fog-action="wolGroup" data-fog-from="fogSelectedGroup">Wake on LAN</button>
+          <button type="button" class="btn-sub danger" data-fog-action="deleteGroup" data-fog-from="fogSelectedGroup">Delete</button>
+        </div>
       </div>
 
       <!-- Karta 2: Group members -->
       <div class="fg-panel-card">
         <div class="fg-panel-head">
           <h3 class="fg-panel-title">Group members</h3>
-          <a href="?page=hosts" class="fg-panel-link" id="fgManageAllLink">Manage all <?= (int)$selectedGroup['hosts_count'] ?> ↗</a>
+          <a href="?page=hosts&amp;group=<?= urlencode((string)$selectedGroup['name']) ?>" class="fg-panel-link" id="fgManageAllLink">Manage all <?= (int)$selectedGroup['hosts_count'] ?> ↗</a>
         </div>
 
         <div class="fg-members-table">
@@ -341,44 +294,9 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
 
   <!-- 6. PAGE FOOTER -->
   <footer class="fg-footer fg-mono">
-    <span>fog-primary · <?= htmlspecialchars((string)$serverHost, ENT_QUOTES, 'UTF-8') ?> · v1.5.10</span>
-    <span><?= $isDemoMode ? 'ILLUSTRATIVE SNAPSHOT · NOT CONNECTED' : 'LIVE FOG API · CONNECTED' ?></span>
+    <span><?= htmlspecialchars($serverMeta['node'] . ' · ' . $serverMeta['ip'] . ' · ' . $serverMeta['version'], ENT_QUOTES, 'UTF-8') ?></span>
+    <span><?= htmlspecialchars($serverMeta['label'], ENT_QUOTES, 'UTF-8') ?></span>
   </footer>
-</div>
-
-<!-- MODAL: CREATE GROUP -->
-<div class="fg-modal-backdrop" id="fgCreateModal" aria-hidden="true">
-  <div class="fg-modal">
-    <div class="fg-section-head">
-      <h3 class="fg-modal-title">Create new host group</h3>
-      <button type="button" class="fg-modal-close" id="fgCloseCreateModal">✕</button>
-    </div>
-    <form method="POST" class="fg-modal-form">
-      <input type="hidden" name="action" value="create_group">
-      <div class="fg-field">
-        <label for="group_name">Group name</label>
-        <input type="text" id="group_name" name="group_name" placeholder="e.g. Computer Lab C" required>
-      </div>
-      <div class="fg-field">
-        <label for="group_image">Default image</label>
-        <select id="group_image" name="group_image">
-          <?php foreach ($availableImages as $img): ?>
-            <option value="<?= htmlspecialchars((string)$img, ENT_QUOTES, 'UTF-8') ?>">
-              <?= htmlspecialchars((string)$img, ENT_QUOTES, 'UTF-8') ?>
-            </option>
-          <?php endforeach; ?>
-        </select>
-      </div>
-      <div class="fg-field">
-        <label for="group_description">Description</label>
-        <textarea id="group_description" name="group_description" rows="3" placeholder="Location, VLAN subnet or notes..."></textarea>
-      </div>
-      <div class="fg-modal-footer">
-        <button type="button" class="fg-btn fg-btn-secondary" id="fgCancelCreateModal">Cancel</button>
-        <button type="submit" class="fg-btn fg-btn-primary">Create group</button>
-      </div>
-    </form>
-  </div>
 </div>
 
 <script>
@@ -477,6 +395,12 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
   imageFilter?.addEventListener('change', () => { currentPage = 1; renderView(); });
   activityFilter?.addEventListener('change', () => { currentPage = 1; renderView(); });
 
+  // Vybraná skupina (pro tlačítka akcí)
+  let currentGroup = cards[0] ? JSON.parse(cards[0].dataset.group || '{}') : {};
+  window.fogSelectedGroup = () => currentGroup;
+  const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  renderView();
+
   // Výběr skupiny do pravých karet
   cards.forEach(card => {
     card.addEventListener('click', () => {
@@ -485,6 +409,9 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
 
       const data = JSON.parse(card.dataset.group || '{}');
       if (!data.name) return;
+      currentGroup = data;
+      const manage = document.getElementById('fgManageAllLink');
+      if (manage) manage.href = '?page=hosts&group=' + encodeURIComponent(data.name);
 
       document.getElementById('fgDetailName').textContent = data.name;
       document.getElementById('fgDetailMembers').textContent = `${data.hosts_count ?? 0} hosts`;
@@ -492,8 +419,6 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
       document.getElementById('fgDetailSnapins').textContent = `${data.snapins_count ?? 0} assigned`;
       document.getElementById('fgDetailPrinter').textContent = data.printer || 'None';
       document.getElementById('fgManageAllLink').textContent = `Manage all ${data.hosts_count ?? 0} ↗`;
-      document.getElementById('fgDeployTargetId').value = data.id ?? 0;
-      document.getElementById('fgDeployTargetName').value = data.name;
 
       const badge = document.getElementById('fgDetailBadge');
       badge.className = `fg-badge fg-badge--${data.status || 'idle'}`;
@@ -507,10 +432,10 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
               : (m.status === 'queued' ? 'fg-badge--queued' : 'fg-badge--idle');
             return `
               <div class="fg-member-row">
-                <span class="fg-member-host fg-mono">${m.name}</span>
+                <span class="fg-member-host fg-mono">${escHtml(m.name)}</span>
                 <span class="fg-badge ${cls}">
                   <span class="fg-badge-dot"></span>
-                  <span>${m.state_label}</span>
+                  <span>${escHtml(m.state_label)}</span>
                 </span>
               </div>
             `;
@@ -534,16 +459,5 @@ $serverHost = defined('FOG_URL') ? (parse_url((string)constant('FOG_URL'), PHP_U
     link.click();
   });
 
-  // Modal Create Group
-  const modal = document.getElementById('fgCreateModal');
-  const openModal = () => modal?.classList.add('is-open');
-  const closeModal = () => modal?.classList.remove('is-open');
-
-  document.getElementById('fgOpenCreateModal')?.addEventListener('click', openModal);
-  document.getElementById('fgCloseCreateModal')?.addEventListener('click', closeModal);
-  document.getElementById('fgCancelCreateModal')?.addEventListener('click', closeModal);
-  modal?.addEventListener('click', (e) => {
-    if (e.target === modal) closeModal();
-  });
 })();
 </script>

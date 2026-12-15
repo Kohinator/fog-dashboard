@@ -46,11 +46,13 @@ $outSum = max(1, $succCount + $failCount);
 $succPct = round(($succCount / $outSum) * 100, 1);
 ?>
 <div class="fr-page" id="reportsPage">
+    <?php if ($fog->isDemoMode()): ?>
     <div class="demo-banner">
         <span class="demo-tag"><?= htmlspecialchars((string)$banner['badge'], ENT_QUOTES, 'UTF-8') ?></span>
         <span><?= htmlspecialchars((string)$banner['text'], ENT_QUOTES, 'UTF-8') ?></span>
         <span class="demo-time"><?= htmlspecialchars((string)$banner['meta'], ENT_QUOTES, 'UTF-8') ?></span>
     </div>
+    <?php endif; ?>
 
     <div class="page-header">
         <div>
@@ -357,17 +359,11 @@ $succPct = round(($succCount / $outSum) * 100, 1);
         });
     });
 
-    document.querySelectorAll('.fr-export-card').forEach((card) => {
-        card.addEventListener('click', () => {
-            showNotice(`Prepared ${card.getAttribute('data-export') || 'report'} download.`);
-        });
-    });
-
-    document.getElementById('btnExportReport')?.addEventListener('click', () => {
-        showNotice('Full deployment report export prepared.');
-    });
     document.getElementById('btnScheduleReport')?.addEventListener('click', () => {
-        showNotice('Scheduled report configuration ready.');
+        window.FogUI.openModal({
+            title: 'Plánované reporty',
+            html: '<p class="fx-confirm-text">FOG API neumí posílat reporty e-mailem. Report si stáhněte tlačítkem <strong>Export report</strong> (CSV), nebo použijte vestavěné reporty FOG (Report Management) přímo na FOG serveru.</p>',
+        });
     });
 })();
 </script>

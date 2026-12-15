@@ -58,8 +58,16 @@ if ($selectedHost === null && !empty($filteredHosts)) {
     $selectedHost = $filteredHosts[0];
 }
 
+// Stránkování (25 na stránku)
+$perPage = 25;
+$totalFiltered = count($filteredHosts);
+$pageCount = max(1, (int)ceil($totalFiltered / $perPage));
+$currentPageNo = max(1, min($pageCount, (int)($_GET['p'] ?? 1)));
+$pagedHosts = array_slice($filteredHosts, ($currentPageNo - 1) * $perPage, $perPage);
+$isDemo = $fog->isDemoMode();
+
 // Pomocná funkce pro sestavení URL se zachováním filtrů
-$buildUrl = static function (array $overrides = []) use ($searchQuery, $selectedGroup, $selectedStatus, $bulkMode, $selectedHost): string {
+$buildUrl = static function (array $overrides = []) use ($searchQuery, $selectedGroup, $selectedStatus, $bulkMode, $selectedHost, $currentPageNo): string {
     $params = [
         'page' => 'hosts',
         'q' => $searchQuery,
@@ -67,6 +75,7 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
         'status' => $selectedStatus,
         'bulk' => $bulkMode ? '1' : '',
         'host_id' => $selectedHost ? (string)$selectedHost['id'] : '',
+        'p' => $currentPageNo > 1 ? (string)$currentPageNo : '',
     ];
     foreach ($overrides as $k => $v) {
         $params[$k] = (string)$v;
@@ -77,7 +86,7 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
 ?>
 
 <!-- DEMO BANNER -->
-<?php if (defined('USE_DEMO_DATA') && constant('USE_DEMO_DATA')): ?>
+<?php if ($isDemo): ?>
 <div class="demo-banner">
     <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
         <path d="M5.25 0V4.2C5.25 4.43 5.18 4.67 5.04 4.87L2.15 9.1L0.21 11.93C-0.15 12.46 0.23 13.2 0.88 13.82C1.15 13.94 1.45 14 1.75 14H12.25C12.55 14 12.85 13.94 13.12 13.82C13.77 13.2 14.15 12.46 13.79 11.93L11.85 9.1L8.96 4.87C8.82 4.67 8.75 4.43 8.75 4.2V0M3.94 0H10.06M2.15 9.1H11.85" stroke="#087F79" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
@@ -95,13 +104,13 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
         <p class="page-subtitle">Registered computers, network identities and imaging assignments.</p>
     </div>
     <div class="header-actions">
-        <a href="<?= htmlspecialchars($buildUrl(['action' => 'import'])) ?>" class="btn btn-secondary">
+        <a href="#" class="btn btn-secondary" data-fog-action="importHosts">
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
                 <path d="M7 8.75V1.75M9.91667 5.83333L7 8.75L4.08333 5.83333M12.25 8.75V11.0833C12.25 11.3928 12.1271 11.6895 11.9083 11.9083C11.6895 12.1271 11.3928 12.25 11.0833 12.25H2.91667C2.60725 12.25 2.3105 12.1271 2.09171 11.9083C1.87292 11.6895 1.75 11.3928 1.75 11.0833V8.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             Import hosts
         </a>
-        <a href="<?= htmlspecialchars($buildUrl(['action' => 'register'])) ?>" class="btn btn-primary">
+        <a href="#" class="btn btn-primary" data-fog-action="registerHost">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                 <path d="M1 8H15M8 1V15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
             </svg>
@@ -125,12 +134,12 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
     <div class="stat-card">
         <div class="stat-label">Deploying</div>
         <div class="stat-value"><?= (int)$counts['deploying'] ?></div>
-        <div class="stat-sub">2 Windows · 1 Linux</div>
+        <div class="stat-sub">Imaging tasks in progress</div>
     </div>
     <div class="stat-card">
         <div class="stat-label">Queued</div>
         <div class="stat-value"><?= (int)$counts['queued'] ?></div>
-        <div class="stat-sub">LAB-B-006 · next in line</div>
+        <div class="stat-sub">Waiting for a free slot / PXE boot</div>
     </div>
 </div>
 
@@ -176,7 +185,7 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
         <select name="status" class="filter-select" onchange="this.form.submit()">
             <option value="">All statuses</option>
             <option value="idle" <?= $selectedStatus === 'idle' ? 'selected' : '' ?>>Idle</option>
-            <option value="deploying" <?= $selectedStatus === 'deploying' ? 'selected' : '' ?>>Deploying</option>
+            <option value="deploying" <?= $selectedStatus === 'deploying' ? 'selected' : '' ?>>In progress</option>
             <option value="queued" <?= $selectedStatus === 'queued' ? 'selected' : '' ?>>Queued</option>
         </select>
     </div>
@@ -196,7 +205,7 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
 <!-- MAIN CONTENT GRID -->
 <div class="hosts-main-grid">
     <!-- LEFT COLUMN: TABLE + HOST MANAGEMENT -->
-    <form method="post" action="<?= htmlspecialchars($buildUrl()) ?>" class="hosts-left-col" id="hosts-bulk-form">
+    <form method="post" action="#" class="hosts-left-col" id="hosts-bulk-form" onsubmit="return false;">
         <!-- HOST INVENTORY CARD -->
         <div class="card">
             <div class="card-header">
@@ -231,7 +240,7 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
                                 </td>
                             </tr>
                         <?php else: ?>
-                            <?php foreach ($filteredHosts as $h): ?>
+                            <?php foreach ($pagedHosts as $h): ?>
                                 <?php
                                 $isSelected = ($selectedHost && (int)$selectedHost['id'] === (int)$h['id']);
                                 $statusClass = 'badge-' . $h['status'];
@@ -268,12 +277,20 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
 
             <div class="table-footer">
                 <div class="table-footer-info">
-                    Showing <?= empty($filteredHosts) ? 0 : 1 ?>–<?= count($filteredHosts) ?> of <?= (int)$counts['hosts'] ?> hosts · 25 per page
+                    Showing <?= $totalFiltered === 0 ? 0 : (($currentPageNo - 1) * $perPage + 1) ?>–<?= min($totalFiltered, $currentPageNo * $perPage) ?> of <?= $totalFiltered ?> hosts<?= $totalFiltered !== (int)$counts['hosts'] ? ' (filtered from ' . (int)$counts['hosts'] . ')' : '' ?> · <?= $perPage ?> per page
                 </div>
                 <div class="table-pagination">
-                    <span class="page-nav disabled">‹ Previous</span>
-                    <span class="page-current">1</span>
-                    <span class="page-nav">Next ›</span>
+                    <?php if ($currentPageNo > 1): ?>
+                        <a class="page-nav" href="<?= htmlspecialchars($buildUrl(['p' => $currentPageNo - 1])) ?>">‹ Previous</a>
+                    <?php else: ?>
+                        <span class="page-nav disabled">‹ Previous</span>
+                    <?php endif; ?>
+                    <span class="page-current"><?= $currentPageNo ?> / <?= $pageCount ?></span>
+                    <?php if ($currentPageNo < $pageCount): ?>
+                        <a class="page-nav" href="<?= htmlspecialchars($buildUrl(['p' => $currentPageNo + 1])) ?>">Next ›</a>
+                    <?php else: ?>
+                        <span class="page-nav disabled">Next ›</span>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>
@@ -284,25 +301,27 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
                 <div class="card-title">Host management</div>
             </div>
             <div class="host-mgmt-body">
-                <button type="submit" name="bulk_action" value="deploy" class="btn btn-secondary bulk-action-btn" disabled>
+                <button type="button" data-bulk="deploy" class="btn btn-secondary bulk-action-btn" disabled>
                     <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
                         <path d="M2 1.5L12.5 7L2 12.5V1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
                     </svg>
                     Deploy selected
                 </button>
-                <button type="submit" name="bulk_action" value="wol" class="btn btn-secondary bulk-action-btn" disabled>
+                <button type="button" data-bulk="wol" class="btn btn-secondary bulk-action-btn" disabled>
                     <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
                         <path d="M7 1.2V7M10.7 3.85C11.45 4.58 11.96 5.52 12.17 6.53C12.37 7.55 12.27 8.6 11.87 9.56C11.48 10.52 10.81 11.34 9.95 11.92C9.09 12.5 8.07 12.81 7.04 12.81C6 12.81 4.99 12.51 4.12 11.94C3.26 11.37 2.58 10.55 2.18 9.59C1.78 8.64 1.67 7.58 1.87 6.57C2.06 5.55 2.56 4.61 3.28 3.87" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
                     </svg>
                     Wake on LAN
                 </button>
-                <button type="submit" name="bulk_action" value="group" class="btn btn-secondary bulk-action-btn" disabled>
+                <button type="button" data-bulk="group" class="btn btn-secondary bulk-action-btn" disabled>
                     <svg width="13" height="13" viewBox="0 0 14 7" fill="none">
                         <path d="M7 0.5L13.5 3.5L7 6.5L0.5 3.5L7 0.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
                     </svg>
                     Assign to group
                 </button>
-                <span class="host-mgmt-hint" id="host-mgmt-hint">Select records to enable bulk actions.</span>
+                <button type="button" data-bulk="inventory" class="btn btn-secondary bulk-action-btn" disabled>Inventory</button>
+                <button type="button" data-bulk="delete" class="btn btn-secondary bulk-action-btn fx-text-danger" disabled>Delete</button>
+                <span class="host-mgmt-hint" id="host-mgmt-hint"><?= $bulkMode ? 'Select records to enable bulk actions.' : 'Click “Select hosts for bulk actions” to choose hosts.' ?></span>
             </div>
         </div>
     </form>
@@ -370,25 +389,34 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
                 <div class="insp-deploy-meta">
                     <?php
                     $parts = explode('·', (string)$selectedHost['size_duration']);
-                    $duration = isset($parts[1]) ? trim($parts[1]) : '14m 02s';
+                    $duration = isset($parts[1]) ? trim($parts[1]) : (string)$selectedHost['size_duration'];
                     ?>
                     <?= htmlspecialchars((string)$selectedHost['last_deploy']) ?> · <?= htmlspecialchars($duration) ?>
                 </div>
             </div>
 
+            <?php $hostItem = htmlspecialchars((string)json_encode($selectedHost), ENT_QUOTES, 'UTF-8'); ?>
             <div class="insp-actions">
-                <a href="?page=tasks&deploy_host=<?= (int)$selectedHost['id'] ?>" class="btn btn-primary">
+                <button type="button" class="btn btn-primary" data-fog-action="deployHost" data-fog-item="<?= $hostItem ?>">
                     <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
                         <path d="M2 1.5L12.5 7L2 12.5V1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
                     </svg>
                     Deploy image
-                </a>
-                <a href="<?= htmlspecialchars($buildUrl(['edit' => '1'])) ?>" class="btn btn-secondary">
+                </button>
+                <button type="button" class="btn btn-secondary" data-fog-action="editHost" data-fog-item="<?= $hostItem ?>">
                     Edit host
-                </a>
+                </button>
             </div>
-
-            <a href="?page=images&capture_host=<?= (int)$selectedHost['id'] ?>" class="insp-capture-link">Capture image ↗</a>
+            <div class="fx-btn-row">
+                <button type="button" class="btn-sub" data-fog-action="captureHost" data-fog-item="<?= $hostItem ?>">Capture</button>
+                <button type="button" class="btn-sub" data-fog-action="wolHost" data-fog-item="<?= $hostItem ?>">Wake on LAN</button>
+                <button type="button" class="btn-sub" data-fog-action="inventoryHost" data-fog-item="<?= $hostItem ?>">Inventory</button>
+                <button type="button" class="btn-sub" data-fog-action="snapinsHost" data-fog-item="<?= $hostItem ?>">Snapins</button>
+                <?php if (!empty($selectedHost['task_id'])): ?>
+                    <button type="button" class="btn-sub" data-fog-action="cancelTask" data-fog-item="<?= htmlspecialchars((string)json_encode(['id' => $selectedHost['task_id'], 'host' => $selectedHost['name']]), ENT_QUOTES, 'UTF-8') ?>">Cancel task</button>
+                <?php endif; ?>
+                <button type="button" class="btn-sub danger" data-fog-action="deleteHost" data-fog-item="<?= $hostItem ?>">Delete</button>
+            </div>
         </div>
     </div>
     <?php endif; ?>
@@ -418,6 +446,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     checkboxes.forEach(cb => cb.addEventListener('change', syncBulkButtons));
+
+    buttons.forEach(btn => btn.addEventListener('click', () => {
+        const ids = Array.from(document.querySelectorAll('.host-bulk-cb:checked')).map(cb => Number(cb.value));
+        window.FogActions.bulkHosts(btn.dataset.bulk, ids);
+    }));
 });
 </script>
 <?php endif; ?>

@@ -19,45 +19,50 @@ $data = $data ?? [
 ];
 
 /** @var array<string, array<int, array<string, mixed>>> $groupedHosts */
-$groupedHosts = [
-    'Computer Lab A' => [],
-    'Computer Lab B' => [],
-    'Staff' => []
-];
+$groupedHosts = [];
+foreach ((array)($data['group_names'] ?? []) as $gn) {
+    $groupedHosts[(string)$gn] = [];
+}
 
 /** @var array<string, mixed> $selectedHost */
 $selectedHost = $data['hosts'][0] ?? [
-    'name' => 'N/A',
+    'id' => 0,
+    'name' => 'No hosts',
     'status' => 'idle',
-    'ip' => '0.0.0.0',
-    'mac' => '00:00:00:00:00:00',
-    'group' => 'None',
-    'group_short' => 'None',
-    'image' => 'None',
-    'last_deploy' => '-',
-    'size_duration' => '-',
-    'manufacturer' => '-',
-    'cpu' => '-',
-    'ram' => '-',
-    'storage' => '-',
+    'ip' => '—',
+    'mac' => '—',
+    'group' => '—',
+    'group_short' => '—',
+    'image' => '—',
+    'last_deploy' => '—',
+    'size_duration' => '—',
+    'manufacturer' => '—',
+    'cpu' => '—',
+    'ram' => '—',
+    'storage' => '—',
     'snapins' => []
 ];
 
 foreach ($data['hosts'] as $h) {
-    $g = (string)($h['group'] ?? 'Computer Lab A');
-    if (!isset($groupedHosts[$g])) {
-        $groupedHosts[$g] = [];
-    }
+    $g = (string)($h['group'] ?? 'Ungrouped');
     $groupedHosts[$g][] = $h;
     if (!empty($h['selected'])) {
         $selectedHost = $h;
     }
 }
-
+// Prázdné skupiny nezobrazujeme v síťové mapě
+$groupedHosts = array_filter($groupedHosts, static fn(array $list): bool => $list !== []);
+$maxPerGroup = 24;
+$shownHosts = 0;
+foreach ($groupedHosts as $list) {
+    $shownHosts += min(count($list), $maxPerGroup);
+}
+$serverMeta = $fog->serverMeta();
+$isDemo = $fog->isDemoMode();
 $counts = $data['counts'];
 ?>
 
-<?php if (USE_DEMO_DATA): ?>
+<?php if ($isDemo): ?>
 <div class="demo-banner">
     <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
         <path d="M8.16736 1.1662V4.66648C8.16728 4.86219 8.21642 5.05478 8.31027 5.22652L11.5244 11.107C11.6216 11.2847 11.6709 11.4847 11.6674 11.6872C11.6639 11.8897 11.6078 12.0878 11.5045 12.2621C11.4012 12.4363 11.2543 12.5807 11.0783 12.6809C10.9023 12.7812 10.7032 12.8338 10.5007 12.8338H3.50073C3.29818 12.8338 3.09912 12.7812 2.92311 12.6809C2.74711 12.5807 2.60023 12.4363 2.49693 12.2621C2.39363 12.0878 2.33747 11.8897 2.33398 11.6872C2.33048 11.4847 2.37977 11.2847 2.47699 11.107L5.69113 5.22652C5.78498 5.05478 5.83413 4.86219 5.83404 4.66648V1.1662M3.76478 8.75014H10.2362M4.95878 1.1662H9.04208" stroke-width="1.6" stroke-linecap="round" stroke="#087F79"/>
@@ -74,11 +79,11 @@ $counts = $data['counts'];
         <p class="page-subtitle">Select a host to view details and manage imaging.</p>
     </div>
     <div class="header-buttons">
-        <button type="button" class="btn btn-secondary" onclick="alert('Otevře formulář registrace nového hosta')">
+        <button type="button" class="btn btn-secondary" data-fog-action="registerHost">
             <svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M3.12451 7.50001H11.8755M7.50001 3.12451V11.8755" stroke-width="1.6" stroke-linecap="round" stroke="#202B33"/></svg>
             Register a host
         </button>
-        <button type="button" class="btn btn-primary" onclick="alert('Spustí hromadné nasazení image')">
+        <button type="button" class="btn btn-primary" data-fog-action="multicastDeploy">
             <svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M3.12451 3.12529C3.12445 2.90536 3.18242 2.68931 3.29258 2.49895C3.40275 2.30859 3.5612 2.15066 3.75193 2.04111C3.94267 1.93156 4.15894 1.87426 4.37891 1.87501C4.59888 1.87575 4.81475 1.93452 5.00474 2.04536L12.5038 6.41882C12.693 6.52861 12.8502 6.68614 12.9594 6.87567C13.0687 7.06519 13.1263 7.28007 13.1265 7.49884C13.1267 7.7176 13.0695 7.93258 12.9605 8.12229C12.8516 8.31201 12.6947 8.46981 12.5057 8.57993L5.00474 12.9546C4.81475 13.0655 4.59888 13.1242 4.37891 13.125C4.15894 13.1257 3.94267 13.0684 3.75193 12.9589C3.5612 12.8493 3.40275 12.6914 3.29258 12.5011C3.18242 12.3107 3.12445 12.0946 3.12451 11.8747V3.12529Z" stroke-width="1.6" stroke-linecap="round" stroke="white"/></svg>
             Deploy an image
         </button>
@@ -93,9 +98,9 @@ $counts = $data['counts'];
                 <span class="card-title">Lab network</span>
                 <div class="filter-tabs" id="groupFilterTabs">
                     <button type="button" class="filter-tab active" data-group="all">All groups</button>
-                    <button type="button" class="filter-tab" data-group="Computer Lab A">Computer Lab A</button>
-                    <button type="button" class="filter-tab" data-group="Computer Lab B">Computer Lab B</button>
-                    <button type="button" class="filter-tab" data-group="Staff">Staff</button>
+                    <?php foreach (array_slice(array_keys($groupedHosts), 0, 6) as $gName): ?>
+                        <button type="button" class="filter-tab" data-group="<?= htmlspecialchars((string)$gName, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string)$gName, ENT_QUOTES, 'UTF-8') ?></button>
+                    <?php endforeach; ?>
                 </div>
             </div>
             <div class="card-header-right">
@@ -116,91 +121,48 @@ $counts = $data['counts'];
                         <path d="M5.49956 5.49957H5.50872M5.49956 16.5005H5.50872M3.66608 1.83261H18.3339C19.3465 1.83261 20.1674 2.65349 20.1674 3.66609V7.33305C20.1674 8.34565 19.3465 9.16653 18.3339 9.16653H3.66608C2.65347 9.16653 1.8326 8.34565 1.8326 7.33305V3.66609C1.8326 2.65349 2.65347 1.83261 3.66608 1.83261ZM3.66608 12.8335H18.3339C19.3465 12.8335 20.1674 13.6544 20.1674 14.667V18.3339C20.1674 19.3465 19.3465 20.1674 18.3339 20.1674H3.66608C2.65347 20.1674 1.8326 19.3465 1.8326 18.3339V14.667C1.8326 13.6544 2.65347 12.8335 3.66608 12.8335Z" stroke-width="1.6" stroke-linecap="round" stroke="#4AC4B1"/>
                     </svg>
                 </div>
-                <div class="server-name">fog-primary</div>
-                <div class="server-ip"><span class="dot dot-accent"></span>10.0.0.1</div>
+                <div class="server-name"><?= htmlspecialchars($serverMeta['node'], ENT_QUOTES, 'UTF-8') ?></div>
+                <div class="server-ip"><span class="dot dot-accent"></span><?= htmlspecialchars($serverMeta['ip'], ENT_QUOTES, 'UTF-8') ?></div>
             </div>
 
             <div class="groups-container">
+                <?php if ($groupedHosts === []): ?>
+                    <div class="fx-empty">No hosts registered yet. Use <strong>Register a host</strong> or PXE-boot a computer and choose Quick Registration.</div>
+                <?php endif; ?>
+                <?php foreach ([0, 1] as $col): ?>
                 <div class="groups-col">
-                    <!-- Computer Lab A -->
-                    <div class="lab-section" data-lab-group="Computer Lab A">
-                        <div class="lab-badge">COMPUTER LAB A</div>
-                        <div class="hosts-grid">
-                            <?php foreach ($groupedHosts['Computer Lab A'] as $host): ?>
-                                <?php
-                                $isSelected = !empty($host['selected']);
-                                $hostStatus = htmlspecialchars((string)($host['status'] ?? 'idle'), ENT_QUOTES, 'UTF-8');
-                                $hostJson = htmlspecialchars((string)json_encode($host), ENT_QUOTES, 'UTF-8');
-                                $hostName = htmlspecialchars((string)($host['name'] ?? ''), ENT_QUOTES, 'UTF-8');
-                                ?>
-                                <button type="button"
-                                        class="host-node status-<?= $hostStatus ?> <?= $isSelected ? 'is-selected' : '' ?>"
-                                        data-host="<?= $hostJson ?>">
-                                    <div class="host-icon-box">
-                                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                                            <path d="M5.33311 14H10.6669M7.99999 11.3333V14M2.66623 2H13.3338C14.0702 2 14.6672 2.59695 14.6672 3.33333V10C14.6672 10.7364 14.0702 11.3333 13.3338 11.3333H2.66623C1.9298 11.3333 1.33279 10.7364 1.33279 10V3.33333C1.33279 2.59695 1.9298 2 2.66623 2Z" stroke-width="1.6" stroke-linecap="round"/>
-                                        </svg>
-                                    </div>
-                                    <span class="host-label"><?= $hostName ?></span>
-                                </button>
-                            <?php endforeach; ?>
+                    <?php $i = 0; foreach ($groupedHosts as $gName => $gHosts): ?>
+                        <?php if ($i++ % 2 !== $col) { continue; } ?>
+                        <div class="lab-section" data-lab-group="<?= htmlspecialchars((string)$gName, ENT_QUOTES, 'UTF-8') ?>">
+                            <div class="lab-badge"><?= htmlspecialchars(strtoupper((string)$gName), ENT_QUOTES, 'UTF-8') ?> · <?= count($gHosts) ?></div>
+                            <div class="hosts-grid <?= $col === 1 ? 'cols-3' : '' ?>">
+                                <?php foreach (array_slice($gHosts, 0, $maxPerGroup) as $host): ?>
+                                    <?php
+                                    $isSelected = (int)($host['id'] ?? 0) === (int)($selectedHost['id'] ?? -1);
+                                    $hostStatus = htmlspecialchars((string)($host['status'] ?? 'idle'), ENT_QUOTES, 'UTF-8');
+                                    $hostJson = htmlspecialchars((string)json_encode($host), ENT_QUOTES, 'UTF-8');
+                                    $hostName = htmlspecialchars((string)($host['name'] ?? ''), ENT_QUOTES, 'UTF-8');
+                                    ?>
+                                    <button type="button"
+                                            class="host-node status-<?= $hostStatus ?> <?= $isSelected ? 'is-selected' : '' ?>"
+                                            data-host="<?= $hostJson ?>" title="<?= $hostName ?>">
+                                        <div class="host-icon-box">
+                                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                                                <path d="M5.33311 14H10.6669M7.99999 11.3333V14M2.66623 2H13.3338C14.0702 2 14.6672 2.59695 14.6672 3.33333V10C14.6672 10.7364 14.0702 11.3333 13.3338 11.3333H2.66623C1.9298 11.3333 1.33279 10.7364 1.33279 10V3.33333C1.33279 2.59695 1.9298 2 2.66623 2Z" stroke-width="1.6" stroke-linecap="round"/>
+                                            </svg>
+                                        </div>
+                                        <span class="host-label"><?= $hostName ?></span>
+                                    </button>
+                                <?php endforeach; ?>
+                            </div>
                         </div>
-                    </div>
-
-                    <!-- Computer Lab B -->
-                    <div class="lab-section" data-lab-group="Computer Lab B">
-                        <div class="lab-badge">COMPUTER LAB B</div>
-                        <div class="hosts-grid">
-                            <?php foreach ($groupedHosts['Computer Lab B'] as $host): ?>
-                                <?php
-                                $hostStatus = htmlspecialchars((string)($host['status'] ?? 'idle'), ENT_QUOTES, 'UTF-8');
-                                $hostJson = htmlspecialchars((string)json_encode($host), ENT_QUOTES, 'UTF-8');
-                                $hostName = htmlspecialchars((string)($host['name'] ?? ''), ENT_QUOTES, 'UTF-8');
-                                ?>
-                                <button type="button"
-                                        class="host-node status-<?= $hostStatus ?>"
-                                        data-host="<?= $hostJson ?>">
-                                    <div class="host-icon-box">
-                                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                                            <path d="M5.33311 14H10.6669M7.99999 11.3333V14M2.66623 2H13.3338C14.0702 2 14.6672 2.59695 14.6672 3.33333V10C14.6672 10.7364 14.0702 11.3333 13.3338 11.3333H2.66623C1.9298 11.3333 1.33279 10.7364 1.33279 10V3.33333C1.33279 2.59695 1.9298 2 2.66623 2Z" stroke-width="1.6" stroke-linecap="round"/>
-                                        </svg>
-                                    </div>
-                                    <span class="host-label"><?= $hostName ?></span>
-                                </button>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
+                    <?php endforeach; ?>
                 </div>
-
-                <!-- Pravý sloupec v síti: Staff -->
-                <div class="groups-col">
-                    <div class="lab-section" data-lab-group="Staff">
-                        <div class="lab-badge">STAFF</div>
-                        <div class="hosts-grid cols-3">
-                            <?php foreach ($groupedHosts['Staff'] as $host): ?>
-                                <?php
-                                $hostStatus = htmlspecialchars((string)($host['status'] ?? 'idle'), ENT_QUOTES, 'UTF-8');
-                                $hostJson = htmlspecialchars((string)json_encode($host), ENT_QUOTES, 'UTF-8');
-                                $hostName = htmlspecialchars((string)($host['name'] ?? ''), ENT_QUOTES, 'UTF-8');
-                                ?>
-                                <button type="button"
-                                        class="host-node status-<?= $hostStatus ?>"
-                                        data-host="<?= $hostJson ?>">
-                                    <div class="host-icon-box">
-                                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                                            <path d="M5.33311 14H10.6669M7.99999 11.3333V14M2.66623 2H13.3338C14.0702 2 14.6672 2.59695 14.6672 3.33333V10C14.6672 10.7364 14.0702 11.3333 13.3338 11.3333H2.66623C1.9298 11.3333 1.33279 10.7364 1.33279 10V3.33333C1.33279 2.59695 1.9298 2 2.66623 2Z" stroke-width="1.6" stroke-linecap="round"/>
-                                        </svg>
-                                    </div>
-                                    <span class="host-label"><?= $hostName ?></span>
-                                </button>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
-                </div>
+                <?php endforeach; ?>
             </div>
 
             <div class="more-hosts-pill">
-                + <?= max(0, (int)($counts['hosts'] ?? 0) - count($data['hosts'])) ?> more hosts not shown · use group filter to narrow view
+                <?php $hidden = max(0, (int)($counts['hosts'] ?? 0) - $shownHosts); ?><?= $hidden > 0 ? "+ {$hidden} more hosts not shown · <a href='?page=hosts'>open Hosts</a>" : 'All registered hosts shown' ?>
             </div>
         </div>
 
@@ -210,7 +172,7 @@ $counts = $data['counts'];
                 <span><span class="dot dot-warning"></span><?= (int)($counts['queued'] ?? 0) ?> queued</span>
                 <span><span class="dot dot-muted"></span><?= (int)($counts['idle'] ?? 0) ?> idle</span>
             </div>
-            <span class="mono-meta">fog-primary · 10.0.0.1</span>
+            <span class="mono-meta"><?= htmlspecialchars($serverMeta['node'] . ' · ' . $serverMeta['ip'], ENT_QUOTES, 'UTF-8') ?></span>
         </div>
     </div>
 
@@ -258,7 +220,7 @@ $counts = $data['counts'];
                 <div class="deploy-box">
                     <div class="deploy-box-top">
                         <span class="deploy-image-name" id="inspImage"><?= htmlspecialchars((string)($selectedHost['image'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
-                        <span class="badge-success">SUCCESS</span>
+                        <span class="badge-success" id="inspResult"><?= htmlspecialchars(strtoupper((string)($selectedHost['deploy_result'] ?? '—')), ENT_QUOTES, 'UTF-8') ?></span>
                     </div>
                     <div class="deploy-box-meta">
                         <span id="inspLastDeploy"><?= htmlspecialchars((string)($selectedHost['last_deploy'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
@@ -290,6 +252,7 @@ $counts = $data['counts'];
                 </div>
             </div>
 
+            <?php if ($isDemo): ?>
             <!-- Deployment history -->
             <div class="insp-section">
                 <div class="insp-section-header">
@@ -312,6 +275,8 @@ $counts = $data['counts'];
                 </div>
                 <div class="mono-meta-sm">Last 12 weeks · all successful</div>
             </div>
+
+            <?php endif; ?>
 
             <!-- Assigned snapins -->
             <div class="insp-section">
@@ -342,13 +307,14 @@ $counts = $data['counts'];
             <div class="action-row-sub">
                 <button type="button" class="btn-sub" onclick="triggerHostAction('edit')">Edit host</button>
                 <button type="button" class="btn-sub" onclick="triggerHostAction('wol')">Wake on LAN</button>
+                <button type="button" class="btn-sub" onclick="triggerHostAction('inventory')">Inventory</button>
                 <button type="button" class="btn-sub danger" onclick="triggerHostAction('delete')">Delete host</button>
             </div>
         </div>
 
         <div class="inspector-footer">
-            <span>DEMO DATA · Simulated host state</span>
-            <span>14:29 UTC</span>
+            <span><?= $isDemo ? 'DEMO DATA · Simulated host state' : 'LIVE · FOG API' ?></span>
+            <span><?= date('H:i') ?></span>
         </div>
     </div>
 </div>
@@ -365,6 +331,7 @@ $counts = $data['counts'];
             <a href="?page=tasks" class="link-primary">View all ↗</a>
         </div>
         <div class="list-body">
+            <?php if (empty($data['active_tasks'])): ?><div class="list-row fx-muted">No active tasks.</div><?php endif; ?>
             <?php foreach ($data['active_tasks'] as $task): ?>
                 <div class="list-row">
                     <span class="task-host"><?= htmlspecialchars((string)($task['host'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
@@ -394,6 +361,7 @@ $counts = $data['counts'];
             <a href="?page=reports" class="link-primary">View log ↗</a>
         </div>
         <div class="list-body">
+            <?php if (empty($data['recent_activity'])): ?><div class="list-row fx-muted">No recent imaging activity.</div><?php endif; ?>
             <?php foreach ($data['recent_activity'] as $act): ?>
                 <?php $actType = (string)($act['type'] ?? ''); ?>
                 <div class="list-row">
@@ -432,6 +400,9 @@ document.querySelectorAll('.host-node').forEach(node => {
         node.classList.add('is-selected');
 
         const host = JSON.parse(node.dataset.host || '{}');
+        window.fogSelectedHost = host;
+        const res = document.getElementById('inspResult');
+        if (res) res.textContent = String(host.deploy_result || '—').toUpperCase();
         document.getElementById('inspName').textContent = host.name || '';
         document.getElementById('inspStatusText').textContent = (host.status || 'idle').toUpperCase();
         document.getElementById('inspIp').textContent = host.ip || '';
@@ -475,8 +446,5 @@ if (searchInput) {
     });
 }
 
-function triggerHostAction(action) {
-    const hostName = document.getElementById('inspName').textContent;
-    alert(`Akce "${action}" připravena k odeslání na FOG API pro stanici: ${hostName}`);
-}
+window.fogSelectedHost = <?= json_encode($selectedHost, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS) ?>;
 </script>

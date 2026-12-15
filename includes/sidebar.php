@@ -83,9 +83,9 @@ $counts = $data['counts'] ?? [];
     <div class="env-card">
         <div class="env-header">
             <span class="dot dot-accent"></span>
-            <span class="env-title"><?= USE_DEMO_DATA ? 'Demo environment' : 'Live FOG Server' ?></span>
+            <span class="env-title"><?= $fog->isDemoMode() ? 'Demo environment' : 'Live FOG Server' ?></span>
         </div>
-        <div class="env-sub">fog-primary / v1.5.10</div>
+        <?php $sbMeta = $fog->serverMeta(); ?><div class="env-sub"><?= htmlspecialchars($sbMeta['node'] . ' / ' . $sbMeta['ip'], ENT_QUOTES, 'UTF-8') ?></div>
     </div>
 
     <div class="sidebar-footer">

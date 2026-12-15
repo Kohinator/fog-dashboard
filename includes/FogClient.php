@@ -36,7 +36,8 @@ class FogClient
      */
     public function getHostsData(): array
     {
-        $overview = $this->getOverviewData();$hosts = $overview['hosts'];$groups = [];
+        $overview = $this->getOverviewData();$hosts = $overview['hosts'];
+        $groups = is_array($overview['group_names'] ?? null) ? $overview['group_names'] : [];
 
         foreach ($hosts as &$h) {
             $g = (string)($h['group'] ?? 'Default');
@@ -60,6 +61,7 @@ class FogClient
             'counts' => $overview['counts'],
             'hosts' => $hosts,
             'groups' => $groups,
+            'connection_error' => (string)($overview['connection_error'] ?? ''),
         ];
     }
 
@@ -115,7 +117,6 @@ class FogClient
             $queuedCount = count(array_filter($memberHosts, static fn(array $x): bool =>$x['status'] === 'queued'));
 
             $status = 'idle';$statusLabel = 'Idle';
-            detailStatus:
             $detailStatusLabel = 'All hosts idle';
 
             if ($deployingCount > 0) {
@@ -141,12 +142,13 @@ class FogClient
             }
 
             $membersFormatted = [];
-            foreach (array_slice($memberHosts, 0, 5) as $mh) {$mStatus = (string)($mh['status'] ?? 'idle');$stateText = 'Idle';
+            foreach (array_slice($memberHosts, 0, 50) as $mh) {$mStatus = (string)($mh['status'] ?? 'idle');$stateText = 'Idle';
                 if ($mStatus === 'deploying') {
                     $stateText = str_replace(['In progress (', ')'], ['Deploying · ', ''], (string)($mh['last_deploy'] ?? 'Deploying'));
                 } elseif ($mStatus === 'queued') {$stateText = 'Queued';
                 }
                 $membersFormatted[] = [
+                    'id' => (int)($mh['id'] ?? 0),
                     'name' => (string)($mh['name'] ?? ''),
                     'status' => $mStatus,
                     'state_label' => $stateText,
@@ -156,7 +158,9 @@ class FogClient
             $groups[] = [
                 'id' => $gId,
                 'name' => $gName,
-                'subnet' => (string)($g['building'] ?? 'VLAN / Default'),
+                'subnet' => (string)($g['description'] ?? '') !== '' ? (string)$g['description'] : 'No description',
+                'description' => (string)($g['description'] ?? ''),
+                'host_ids' => array_map(static fn(array $x): int => (int)$x['id'], $memberHosts),
                 'hosts_count' => count($memberHosts),
                 'status' => $status,
                 'status_label' => $statusLabel,
@@ -183,7 +187,7 @@ class FogClient
             'counts' => $overview['counts'],
             'summary' => [
                 'total_groups' => count($groups),
-                'organized_hosts' => (int)($overview['counts']['hosts'] ?? 0), 'active_groups' => count($activeGroupNames),
+                'organized_hosts' => count(array_unique(array_merge([], ...array_map(static fn(array $g): array => $g['host_ids'], $groups ?: [['host_ids' => []]])))), 'active_groups' => count($activeGroupNames),
                 'active_groups_label' => count($activeGroupNames) > 0 ? implode(' · ', array_slice($activeGroupNames, 0, 3)) : 'No active deployments',
                 'scheduled_time' => 'None',
                 'scheduled_label' => 'No queued group tasks',
@@ -214,107 +218,102 @@ class FogClient
         }
 
         $overview = $this->getOverviewData();
-        $imagesRes = $this->request('image');
-        $hostsRes = $this->request('host');
-        $sgRes = $this->request('storagegroup');
-
-        /** @var array<int, array<string, mixed>> $imagesRaw */
-        $imagesRaw = is_array($imagesRes['images'] ?? null) ? $imagesRes['images'] : [];
-        /** @var array<int, array<string, mixed>> $hostsRaw */
-        $hostsRaw = is_array($hostsRes['hosts'] ?? null) ? $hostsRes['hosts'] : [];
-        /** @var array<int, array<string, mixed>> $sgRaw */
-        $sgRaw = is_array($sgRes['storagegroups'] ?? null) ? $sgRes['storagegroups'] : [];
+        $imagesRaw = $this->listItems('image');
+        $sgRaw = $this->listItems('storagegroup');
+        $osRaw = $this->listItems('os');
+        $typeRaw = $this->listItems('imagetype');
 
         $sgMap = [];
-        $storageGroups = [];
         foreach ($sgRaw as $sg) {
-            $id = (int)($sg['id'] ?? 0);
-            $name = (string)($sg['name'] ?? 'default');
-            if ($id > 0) {
-                $sgMap[$id] = $name;
-            }
-            if ($name !== '' && !in_array($name, $storageGroups, true)) {
-                $storageGroups[] = $name;
-            }
+            $sgMap[(int)($sg['id'] ?? 0)] = (string)($sg['name'] ?? 'default');
         }
-        if (empty($storageGroups)) {
-            $storageGroups = ['default'];
+        $storageGroups = array_values(array_unique(array_values($sgMap))) ?: ['default'];
+        $osMap = [];
+        foreach ($osRaw as $o) {
+            $osMap[(int)($o['id'] ?? 0)] = (string)($o['name'] ?? '');
+        }
+        $typeMap = [];
+        foreach ($typeRaw as $t) {
+            $typeMap[(int)($t['id'] ?? 0)] = (string)($t['name'] ?? '');
         }
 
         $hostsPerImage = [];
-        foreach ($hostsRaw as $h) {
-            $imgId = (int)($h['imageID'] ?? 0);
+        $hostNamesPerImage = [];
+        foreach ($overview['hosts'] as $h) {
+            $imgId = (int)($h['image_id'] ?? 0);
             if ($imgId > 0) {
                 $hostsPerImage[$imgId] = ($hostsPerImage[$imgId] ?? 0) + 1;
+                $hostNamesPerImage[$imgId][] = (string)$h['name'];
             }
         }
-
-        $osMap = [
-            1 => ['Windows 2000/XP', 'windows'],
-            2 => ['Windows Vista', 'windows'],
-            3 => ['Windows 98', 'windows'],
-            4 => ['Windows Other', 'windows'],
-            5 => ['Windows 7', 'windows'],
-            6 => ['Windows 8', 'windows'],
-            7 => ['Windows 8.1', 'windows'],
-            8 => ['Apple Mac OS', 'other'],
-            9 => ['Windows 10 / 11 · x64', 'windows'],
-            50 => ['Linux · x64', 'linux'],
-        ];
-
-        $typeMap = [
-            1 => 'Single disk · resizable',
-            2 => 'Multiple partitions · single disk',
-            3 => 'Multiple partitions · all disks',
-            4 => 'Raw image',
-        ];
 
         $images = [];
         $readyCount = 0;
         $archivedCount = 0;
+        $totalBytes = 0.0;
+        $latest = null;
 
         foreach ($imagesRaw as $img) {
             $id = (int)($img['id'] ?? 0);
-            $name = (string)($img['name'] ?? 'Unnamed-Image');
-            $osId = (int)($img['osID'] ?? 9);
-            $osInfo = $osMap[$osId] ?? ['Other OS', 'other'];
+            $name = (string)($img['name'] ?? 'Unnamed');
+            $osId = (int)($img['osID'] ?? 0);
+            $osArr = is_array($img['os'] ?? null) ? $img['os'] : [];
+            $osName = (string)($osArr['name'] ?? ($osMap[$osId] ?? 'Unknown OS'));
+            $osLower = strtolower($osName);
+            $family = str_contains($osLower, 'windows') ? 'windows' : (str_contains($osLower, 'linux') ? 'linux' : 'other');
             $typeId = (int)($img['imageTypeID'] ?? 1);
-            $isEnabled = ((string)($img['isEnabled'] ?? '1')) === '1';
+            $typeArr = is_array($img['imagetype'] ?? null) ? $img['imagetype'] : [];
+            $isEnabled = (string)($img['isEnabled'] ?? '1') === '1';
+            $isEnabled ? $readyCount++ : $archivedCount++;
 
-            if ($isEnabled) {
-                $readyCount++;
-            } else {
-                $archivedCount++;
+            $bytes = self::imageSizeBytes($img);
+            $totalBytes += $bytes;
+            $created = (string)($img['createdTime'] ?? '');
+            $deployed = (string)($img['deployed'] ?? '');
+
+            $sgNames = [];
+            if (is_array($img['storagegroups'] ?? null)) {
+                foreach ($img['storagegroups'] as $sg) {
+                    $sid = is_array($sg) ? (int)($sg['id'] ?? 0) : (int)$sg;
+                    if (isset($sgMap[$sid])) {
+                        $sgNames[] = $sgMap[$sid];
+                    }
+                }
+            }
+            if ($sgNames === []) {
+                $sgNames[] = $sgMap[(int)($img['storagegroupID'] ?? 1)] ?? 'default';
             }
 
-            $sizeBytes = (float)($img['size'] ?? 0);
-            $sizeFormatted = $sizeBytes > 0 ? round($sizeBytes / 1073741824, 1) . ' GB' : '0.0 GB';
-            $deployedAt = (string)($img['deployed'] ?? 'Never');
-            $sgId = (int)($img['storagegroupID'] ?? 1);
-            $sgName = $sgMap[$sgId] ?? 'default';
-            $assignedHosts = $hostsPerImage[$id] ?? 0;
-
-            $images[] = [
+            $row = [
                 'id' => $id,
                 'name' => $name,
-                'os' => $osInfo[0],
-                'os_family' => $osInfo[1],
-                'type' => $typeMap[$typeId] ?? 'Single disk · resizable',
-                'size' => $sizeFormatted,
-                'uncompressed' => '-',
-                'last_capture' => $deployedAt !== '' ? $deployedAt : 'Never',
-                'full_capture' => 'Captured ' . ($deployedAt !== '' ? $deployedAt : 'Unknown') . ' · Partclone · Zstd compression',
+                'description' => (string)($img['description'] ?? ''),
+                'os' => $osName,
+                'os_id' => $osId,
+                'os_family' => $family,
+                'type' => (string)($typeArr['name'] ?? ($typeMap[$typeId] ?? ('Type #' . $typeId))),
+                'type_id' => $typeId,
+                'size' => $bytes > 0 ? self::humanBytes($bytes) : 'Not captured',
+                'uncompressed' => '—',
+                'last_capture' => $bytes > 0 ? self::fogDate($created, '—') : 'Never',
+                'full_capture' => 'Created ' . self::fogDate($created, '—') . ' by ' . (string)($img['createdBy'] ?? '?') . ' · last deployed ' . self::fogDate($deployed, 'never'),
                 'state' => $isEnabled ? 'Ready' : 'Archived',
+                'enabled' => $isEnabled,
                 'path' => '/images/' . ltrim((string)($img['path'] ?? $name), '/'),
-                'storage_group' => $sgName,
-                'partition' => 'GPT · UEFI',
-                'source_host' => 'Registered host',
-                'assigned' => "{$assignedHosts} hosts",
-                'verified' => $isEnabled && $sizeBytes > 0,
+                'storage_group' => $sgNames[0],
+                'partition' => (string)($img['protected'] ?? '0') === '1' ? 'Protected image' : 'Not protected',
+                'source_host' => implode(', ', array_slice($hostNamesPerImage[$id] ?? [], 0, 3)) ?: '—',
+                'assigned' => ($hostsPerImage[$id] ?? 0) . ' hosts',
+                'verified' => $isEnabled && $bytes > 0,
             ];
+            $images[] = $row;
+            if ($bytes > 0 && ($latest === null || strcmp($created, (string)$latest['_created']) > 0)) {
+                $latest = $row + ['_created' => $created];
+            }
         }
+        usort($images, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
 
-        $latest = $images[0] ?? ['name' => 'None', 'size' => '0 GB', 'last_capture' => '--:--'];
+        $latestTs = $latest !== null ? strtotime((string)$latest['_created']) : false;
 
         return [
             'counts' => $overview['counts'],
@@ -322,62 +321,68 @@ class FogClient
                 'total_images' => count($images),
                 'ready_count' => $readyCount,
                 'archived_count' => $archivedCount,
-                'stored_data' => '684 GB',
-                'stored_sub' => 'Compressed on fog-primary',
-                'assigned_hosts' => (int)($overview['counts']['hosts'] ?? 0),
+                'stored_data' => self::humanBytes($totalBytes),
+                'stored_sub' => 'Total size of all images',
+                'assigned_hosts' => array_sum($hostsPerImage),
                 'assigned_groups' => (int)($overview['counts']['groups'] ?? 0),
-                'latest_time' => '14:18',
-                'latest_sub' => $latest['name'] . ' · latest',
+                'latest_time' => $latestTs ? date('d.m. H:i', $latestTs) : '—',
+                'latest_sub' => $latest !== null ? $latest['name'] . ' · latest' : 'No captured image yet',
             ],
             'images' => $images,
             'storage_groups' => $storageGroups,
             'latest_capture' => [
-                'name' => (string)$latest['name'],
-                'size' => (string)$latest['size'],
-                'time' => '14:18 UTC',
+                'name' => $latest['name'] ?? 'None',
+                'size' => $latest['size'] ?? '—',
+                'time' => $latestTs ? date('d M Y H:i', $latestTs) : '—',
             ],
+            'server_meta' => $this->serverMeta(),
         ];
     }
 
     /**
      * @return array{ok: bool, message: string}
      */
-    public function createImage(string $name, int $osId = 9, int $imageTypeId = 1, string $description = ''): array
+    public function createImage(string $name, int $osId = 9, int $imageTypeId = 1, string $description = '', int $storageGroupId = 1): array
     {
         $cleanName = trim($name);
-        if ($cleanName === '') {
-            return ['ok' => false, 'message' => 'Image name is required.'];
+        if ($cleanName === '' || !preg_match('/^[A-Za-z0-9._-]{1,64}$/', $cleanName)) {
+            return ['ok' => false, 'message' => 'Neplatný název image (jen písmena, čísla, tečka, - a _ bez mezer).'];
         }
 
-        if ($this->demoMode) {
-            return ['ok' => true, 'message' => "Image definition \"{$cleanName}\" created (Demo mode)."];
-        }
-
-        $res = $this->request('image/create', 'POST', [
+        $res = $this->act('image/create', 'POST', [
             'name' => $cleanName,
             'path' => $cleanName,
             'osID' => $osId,
             'imageTypeID' => $imageTypeId,
+            'imagePartitionTypeID' => 1,
+            'compress' => 6,
+            'format' => 5,
             'description' => trim($description),
+            'storagegroups' => [max(1, $storageGroupId)],
+            'storagegroupID' => max(1, $storageGroupId),
             'isEnabled' => 1,
-        ]);
-
-        return !empty($res)
-            ? ['ok' => true, 'message' => "Image \"{$cleanName}\" created on FOG server."]
-            : ['ok' => false, 'message' => 'Failed to create image on FOG server.'];
+            'toReplicate' => 1,
+        ], "Image {$cleanName} byl vytvořen. Teď ho přiřaďte hostu a spusťte Capture.");
+        unset($res['data']);
+        return $res;
     }
 
     /**
+     * Deploy/capture pro konkrétní image – cílem je host nebo skupina.
+     *
      * @return array{ok: bool, message: string}
      */
-    public function triggerImageTask(int $imageId, string $taskType = 'deploy'): array
+    public function triggerImageTask(int $imageId, string $taskType = 'deploy', int $hostId = 0, int $groupId = 0): array
     {
-        $label = $taskType === 'capture' ? 'Capture' : 'Deployment';
-        if ($this->demoMode) {
-            return ['ok' => true, 'message' => "{$label} task queued for image #{$imageId} (Demo mode)."];
+        if ($hostId > 0) {
+            return $this->imageTaskForHost($hostId, $imageId, $taskType === 'capture' ? 'capture' : 'deploy');
         }
-
-        return ['ok' => true, 'message' => "{$label} task queued for image #{$imageId}."];
+        if ($groupId > 0 && $taskType !== 'capture') {
+            return $this->groupTask($groupId, self::TASK_DEPLOY, $imageId);
+        }
+        return ['ok' => false, 'message' => $taskType === 'capture'
+            ? 'Pro capture vyberte zdrojového hosta.'
+            : 'Vyberte cílového hosta nebo skupinu.'];
     }
 
     /**
@@ -540,80 +545,142 @@ class FogClient
             return $this->getDemoTasksData();
         }
 
-        $activeTasks = $this->request('task/active');
-        $tasksList   = is_array($activeTasks['tasks'] ?? null) ? $activeTasks['tasks'] : [];
+        $overview = $this->getOverviewData();
+        $hostById = [];
+        foreach ($overview['hosts'] as $h) {
+            $hostById[(int)$h['id']] = $h;
+        }
+        $tasksList = $this->listItems('task/active', 'tasks');
 
         $queue = [];
         $deployingCount = 0;
         $queuedCount = 0;
+        $captureCount = 0;
+        $bpmTotal = 0.0;
 
         foreach ($tasksList as $t) {
-            if (!is_array($t)) {
-                continue;
-            }
             $pct = (int)($t['percent'] ?? 0);
-            $stateId = (string)($t['stateID'] ?? '');
-            $isQueued = ($stateId === '1' || $pct === 0);
-            $status = $isQueued ? 'queued' : 'deploying';
-
-            if ($isQueued) {
-                $queuedCount++;
-            } else {
-                $deployingCount++;
+            $status = self::hostStatusFromTask($t);
+            $status === 'queued' ? $queuedCount++ : $deployingCount++;
+            $typeName = self::taskTypeName($t);
+            if ((int)($t['typeID'] ?? 0) === self::TASK_CAPTURE) {
+                $captureCount++;
             }
+            $hostArr = is_array($t['host'] ?? null) ? $t['host'] : [];
+            $hostId = (int)($t['hostID'] ?? 0);
+            $known = $hostById[$hostId] ?? [];
+            $imageArr = is_array($t['image'] ?? null) ? $t['image'] : [];
+            $nodeArr = is_array($t['storagenode'] ?? null) ? $t['storagenode'] : [];
+            $stateArr = is_array($t['state'] ?? null) ? $t['state'] : [];
+            $bpm = (string)($t['bpm'] ?? '');
+            $bpmTotal += (float)$bpm;
 
             $queue[] = [
-                'id'            => (string)($t['id'] ?? uniqid('task-', true)),
-                'host'          => (string)($t['hostName'] ?? ($t['name'] ?? 'UNKNOWN')),
-                'group'         => (string)($t['groupName'] ?? 'Default'),
-                'status'        => $status,
-                'image'         => (string)($t['imageName'] ?? 'N/A'),
-                'mode_node'     => (string)($t['typeName'] ?? 'Unicast deploy') . ' · ' . (string)($t['storageNode'] ?? 'fog-primary'),
-                'progress'      => $pct,
-                'speed'         => (string)($t['bpm'] ?? '—'),
-                'remaining'     => (string)($t['timeRemaining'] ?? ($isQueued ? 'Next available' : '—')),
-                'queue_message' => 'Waiting for an available imaging slot',
+                'id' => (string)($t['id'] ?? ''),
+                'host_id' => $hostId,
+                'host' => (string)($hostArr['name'] ?? ($known['name'] ?? ('Host #' . $hostId))),
+                'group' => (string)($known['group'] ?? ''),
+                'status' => $status,
+                'image' => (string)($imageArr['name'] ?? ($known['image'] ?? 'N/A')),
+                'mode_node' => $typeName . ' · ' . (string)($nodeArr['name'] ?? 'storage node'),
+                'progress' => $pct,
+                'speed' => $bpm !== '' ? $bpm . ' /min' : '—',
+                'remaining' => (string)($t['timeRemaining'] ?? '') !== '' ? (string)$t['timeRemaining'] : ($status === 'queued' ? 'Next available' : '—'),
+                'queue_message' => (string)($stateArr['name'] ?? 'Queued') . ' · created ' . self::fogDate($t['createdTime'] ?? '', '—'),
             ];
         }
 
-        $hostIp = parse_url($this->baseUrl, PHP_URL_HOST);
-        if (!is_string($hostIp) || $hostIp === '') {
-            $hostIp = '10.0.0.1';
+        // Dokončené úlohy (historie) – nejnovější nahoře
+        $completions = [];
+        $completedToday = 0;
+        $today = date('Y-m-d');
+        $allTasks = $this->listItems('task');
+        usort($allTasks, static fn(array $a, array $b): int => (int)($b['id'] ?? 0) <=> (int)($a['id'] ?? 0));
+        foreach ($allTasks as $t) {
+            $stateId = (int)($t['stateID'] ?? 0);
+            if ($stateId < 4) {
+                continue;
+            }
+            $checkIn = (string)($t['checkInTime'] ?? '');
+            $created = (string)($t['createdTime'] ?? '');
+            if (str_starts_with($created, $today) && $stateId === 4) {
+                $completedToday++;
+            }
+            if (count($completions) >= 15) {
+                continue;
+            }
+            $hostArr = is_array($t['host'] ?? null) ? $t['host'] : [];
+            $imageArr = is_array($t['image'] ?? null) ? $t['image'] : [];
+            $hid = (int)($t['hostID'] ?? 0);
+            $start = strtotime($created) ?: 0;
+            $end = strtotime($checkIn) ?: 0;
+            $completions[] = [
+                'host' => (string)($hostArr['name'] ?? ($hostById[$hid]['name'] ?? ('Host #' . $hid))),
+                'operation' => self::taskTypeName($t),
+                'image' => (string)($imageArr['name'] ?? '—'),
+                'finished_utc' => self::fogDate($checkIn !== '' ? $checkIn : $created, '—'),
+                'duration' => (string)($t['timeElapsed'] ?? '') !== '' ? (string)$t['timeElapsed'] : ($start && $end > $start ? gmdate('H:i:s', $end - $start) : '—'),
+                'result' => match ($stateId) {
+                    4 => 'Success',
+                    5 => 'Cancelled',
+                    default => 'Failed',
+                },
+            ];
+        }
+
+        // Naplánované úlohy
+        $scheduled = $this->listItems('scheduledtask');
+        $nextSched = null;
+        foreach ($scheduled as $s) {
+            if ((string)($s['isActive'] ?? '1') !== '1') {
+                continue;
+            }
+            $time = (int)($s['scheduleTime'] ?? 0);
+            if ((string)($s['type'] ?? '') === 'S' && $time > time() && ($nextSched === null || $time < (int)$nextSched['scheduleTime'])) {
+                $nextSched = $s;
+            }
+        }
+
+        $maxClients = 0;
+        $nodeName = $this->serverMeta()['node'];
+        foreach ($this->listItems('storagenode') as $n) {
+            if ((string)($n['isMaster'] ?? '0') === '1') {
+                $maxClients = (int)($n['maxClients'] ?? 0);
+            }
+        }
+        if ($maxClients <= 0) {
+            $maxClients = 10;
         }
 
         return [
-            'snapshot_label' => 'Live FOG API',
+            'snapshot_label' => 'Live · ' . date('H:i:s'),
             'stats' => [
-                'active_count'    => count($queue),
-                'active_sub'      => "{$deployingCount} deploying · {$queuedCount} queued",
-                'completed_today' => 0,
-                'completed_sub'   => 'Live telemetry',
-                'throughput'      => '—',
-                'throughput_sub'  => 'Live FOG node',
-                'next_batch_time' => '—',
-                'next_batch_sub'  => 'Scheduled tasks',
+                'active_count' => count($queue),
+                'active_sub' => "{$deployingCount} in progress · {$queuedCount} queued",
+                'completed_today' => $completedToday,
+                'completed_sub' => 'Finished tasks today',
+                'throughput' => $bpmTotal > 0 ? round($bpmTotal, 1) . ' /min' : '—',
+                'throughput_sub' => 'Sum of active transfers',
+                'next_batch_time' => $nextSched ? date('H:i', (int)$nextSched['scheduleTime']) : '—',
+                'next_batch_sub' => $nextSched ? (string)($nextSched['name'] ?? 'Scheduled task') : 'No scheduled tasks',
             ],
             'queue' => $queue,
             'capacity' => [
-                'storage_node'     => 'fog-primary',
-                'active_max_clients' => "{$deployingCount} / 3",
-                'queued_label'     => $queuedCount === 1 ? '1 host' : "{$queuedCount} hosts",
-                'capture_tasks'    => '0 active',
-                'all_slots_in_use' => $deployingCount >= 3,
+                'storage_node' => $nodeName,
+                'active_max_clients' => "{$deployingCount} / {$maxClients}",
+                'queued_label' => $queuedCount === 1 ? '1 host' : "{$queuedCount} hosts",
+                'capture_tasks' => "{$captureCount} active",
+                'all_slots_in_use' => $deployingCount >= $maxClients,
+                'max_clients' => $maxClients,
             ],
             'scheduled_next' => [
-                'time'   => '—',
-                'target' => 'No scheduled batch',
-                'meta'   => '',
-                'note'   => 'Wake on LAN enabled. Hosts must be configured for network boot.',
+                'time' => $nextSched ? date('d.m. H:i', (int)$nextSched['scheduleTime']) : '—',
+                'target' => $nextSched ? (string)($nextSched['name'] ?? 'Scheduled task') : 'No scheduled task',
+                'meta' => $nextSched ? (string)($nextSched['description'] ?? '') : '',
+                'note' => 'Hosts must be configured for network (PXE) boot. Wake-on-LAN is sent when a task is created.',
             ],
-            'completions' => [],
-            'server_meta' => [
-                'node'    => 'fog-primary',
-                'ip'      => $hostIp,
-                'version' => 'v1.5.10',
-                'label'   => 'LIVE FOG API CONNECTED',
-            ],
+            'completions' => $completions,
+            'server_meta' => $this->serverMeta(),
         ];
     }
 
@@ -738,116 +805,193 @@ class FogClient
             return $this->getDemoStorageData();
         }
 
-        $overview =$this->getOverviewData();
-        $nodesRes =$this->request('storagenode');
-        $groupsRes =$this->request('storagegroup');
-
-        /** @var array<int, array<string, mixed>> $nodesRaw */$nodesRaw = is_array($nodesRes['storagenodes'] ?? null) ? $nodesRes['storagenodes'] : [];
-        /** @var array<int, array<string, mixed>> $groupsRaw */$groupsRaw = is_array($groupsRes['storagegroups'] ?? null) ? $groupsRes['storagegroups'] : [];
+        $overview = $this->getOverviewData();
+        $nodesRaw = $this->listItems('storagenode');
+        $groupsRaw = $this->listItems('storagegroup');
+        $imagesRaw = $this->listItems('image');
+        $snapinsRaw = $this->listItems('snapin');
 
         $groupNameById = [];
-        foreach ($groupsRaw as$gr) {
-            $gid = (int)($gr['id'] ?? 0);
-            if ($gid > 0) {$groupNameById[$gid] = (string)($gr['name'] ?? 'default');
-            }
+        foreach ($groupsRaw as $gr) {
+            $groupNameById[(int)($gr['id'] ?? 0)] = (string)($gr['name'] ?? 'default');
         }
 
-        $nodes = [];$totalCapacityBytes = 0.0;
-        $totalUsedBytes = 0.0;
+        $imagesBytes = 0.0;
+        $imagesPerGroup = [];
+        foreach ($imagesRaw as $img) {
+            $imagesBytes += self::imageSizeBytes($img);
+            $sgIds = [];
+            if (is_array($img['storagegroups'] ?? null)) {
+                foreach ($img['storagegroups'] as $sg) {
+                    $sgIds[] = is_array($sg) ? (int)($sg['id'] ?? 0) : (int)$sg;
+                }
+            }
+            if ($sgIds === []) {
+                $sgIds[] = (int)($img['storagegroupID'] ?? 1);
+            }
+            foreach (array_unique($sgIds) as $sid) {
+                $imagesPerGroup[$sid] = ($imagesPerGroup[$sid] ?? 0) + 1;
+            }
+        }
+        $snapinBytes = 0.0;
+        foreach ($snapinsRaw as $sp) {
+            $snapinBytes += (float)($sp['size'] ?? 0);
+        }
 
-        foreach ($nodesRaw as$n) {
+        $nodes = [];
+        $totalCap = 0.0;
+        $totalUsed = 0.0;
+        $online = 0;
+        $masterDisk = null;
+
+        foreach ($nodesRaw as $n) {
+            $id = (int)($n['id'] ?? 0);
             $name = (string)($n['name'] ?? 'storage-node');
-            $ip = (string)($n['ip'] ?? '10.0.0.1');
-            $isEnabled = ((string)($n['isEnabled'] ?? '1')) === '1';$isMaster = ((string)($n['isMaster'] ?? '0')) === '1';$gid = (int)($n['storagegroupID'] ?? 1);$groupName = $groupNameById[$gid] ?? 'default';
+            $ip = (string)($n['ip'] ?? '');
+            $isEnabled = (string)($n['isEnabled'] ?? '1') === '1';
+            $isMaster = (string)($n['isMaster'] ?? '0') === '1';
+            $gid = (int)($n['storagegroupID'] ?? 1);
             $path = (string)($n['path'] ?? '/images');
 
-            $usedGb = (float)($n['usedGb'] ?? 1280);
-            $freeGb = (float)($n['freeGb'] ?? 720);
-            $capGb = max($usedGb + $freeGb, 1.0);$pct = (int)min(100, max(0, round(($usedGb / $capGb) * 100)));
-
-            $totalUsedBytes +=$usedGb;
-            $totalCapacityBytes +=$capGb;
+            $disk = $isEnabled ? $this->nodeDiskUsage($ip, $path, (string)($n['webroot'] ?? '/fog')) : null;
+            if ($disk !== null) {
+                $online++;
+                $totalCap += $disk['total'];
+                $totalUsed += $disk['used'];
+                if ($isMaster && $masterDisk === null) {
+                    $masterDisk = $disk;
+                }
+            }
+            $pct = $disk !== null && $disk['total'] > 0 ? (int)round($disk['used'] / $disk['total'] * 100) : 0;
 
             $nodes[] = [
-                'id' => (int)($n['id'] ?? 0), 'name' =>$name,
+                'id' => $id,
+                'name' => $name,
                 'ip' => $ip,
-                'online' => $isEnabled,
-                'status_label' => $isEnabled ? 'Online' : 'Offline',
-                'used_label' => round($usedGb / 1000, 2) . ' TB',
-                'capacity_label' => 'of ' . round($capGb / 1000, 2) . ' TB used',
+                'path' => $path,
+                'storagegroup_id' => $gid,
+                'max_clients' => (int)($n['maxClients'] ?? 0),
+                'is_master' => $isMaster,
+                'is_enabled' => $isEnabled,
+                'online' => $disk !== null,
+                'status_label' => !$isEnabled ? 'Disabled' : ($disk !== null ? 'Online' : 'Unreachable'),
+                'used_label' => $disk !== null ? self::humanBytes($disk['used']) : '—',
+                'capacity_label' => $disk !== null ? 'of ' . self::humanBytes($disk['total']) . ' used' : 'disk usage unavailable',
                 'percent' => $pct,
-                'bar_style' => $isEnabled ? 'primary' : 'warning',
+                'bar_style' => $pct >= 90 ? 'warning' : 'primary',
                 'role' => $isMaster ? 'Master node' : 'Storage node',
-                'storage_group' => $groupName,
+                'storage_group' => $groupNameById[$gid] ?? 'default',
                 'image_path' => $path,
-                'health_label' => $isEnabled ? 'Up to date' : 'Check node',
-                'health_tone' => $isEnabled ? 'ok' : 'warn',
+                'health_label' => !$isEnabled ? 'Disabled' : ($disk === null ? 'Check node' : ($pct >= 90 ? 'Low free space' : 'Healthy')),
+                'health_tone' => ($isEnabled && $disk !== null && $pct < 90) ? 'ok' : 'warn',
             ];
         }
 
         $storageGroupsFormatted = [];
-        foreach ($groupsRaw as $gr) {$gid = (int)($gr['id'] ?? 0);$gname = (string)($gr['name'] ?? 'default');$nodesInGroup = array_values(array_filter($nodes, static fn(array$nd): bool => $nd['storage_group'] ===$gname));
-            $masterNode =$nodesInGroup[0]['name'] ?? 'fog-primary';
-
+        foreach ($groupsRaw as $gr) {
+            $gid = (int)($gr['id'] ?? 0);
+            $inGroup = array_values(array_filter($nodes, static fn(array $nd): bool => $nd['storagegroup_id'] === $gid));
+            $master = 'None';
+            foreach ($inGroup as $nd) {
+                if ($nd['is_master']) {
+                    $master = $nd['name'];
+                }
+            }
+            $allOnline = $inGroup !== [] && count(array_filter($inGroup, static fn(array $nd): bool => $nd['online'])) === count($inGroup);
             $storageGroupsFormatted[] = [
-                'name' => $gname,
-                'master' => $masterNode,
-                'nodes_count' => max(1, count($nodesInGroup)),
-                'images_count' => (int)($overview['counts']['images'] ?? 0),
-                'sync_state' => 'In sync',
-                'sync_tone' => 'ok',
+                'id' => $gid,
+                'name' => (string)($gr['name'] ?? 'default'),
+                'master' => $master,
+                'nodes_count' => count($inGroup),
+                'images_count' => $imagesPerGroup[$gid] ?? 0,
+                'sync_state' => $inGroup === [] ? 'No nodes' : ($allOnline ? 'All nodes online' : 'Node offline'),
+                'sync_tone' => $allOnline ? 'ok' : 'warn',
             ];
         }
 
-        $usedTb = round($totalUsedBytes / 1000, 2);$capTb = round($totalCapacityBytes / 1000, 2);$freeTb = round(max(0.0, $capTb -$usedTb), 2);
-        $usedPct =$capTb > 0 ? round(($usedTb / $capTb) * 100, 1) : 0.0;
+        $free = max(0.0, $totalCap - $totalUsed);
+        $usedPct = $totalCap > 0 ? round($totalUsed / $totalCap * 100, 1) : 0;
+        $gb = static fn(float $b): float => round($b / 1073741824, 1);
+        $mTotal = $masterDisk['total'] ?? 0.0;
+        $mUsed = $masterDisk['used'] ?? 0.0;
+        $meta = $this->serverMeta();
 
         return [
             'counts' => $overview['counts'],
-            'demo_banner' => [
-                'badge' => 'LIVE API',
-                'text' => 'Connected to FOG storage endpoints.',
-                'meta' => 'LIVE · FOG API',
-            ],
+            'demo_banner' => null,
             'stats' => [
-                'nodes_count' => count($nodes) . ' / ' . count($nodes),
-                'nodes_sub' => 'All nodes online',
-                'total_used' => $usedTb . ' TB',
-                'total_used_sub' => "{$usedPct}\% of {$capTb} TB",
-                'available_capacity' => $freeTb . ' TB',
-                'available_sub' => 'Across ' . max(1, count($storageGroupsFormatted)) . ' storage groups',
-                'replication_status' => 'Idle',
-                'replication_sub' => 'Live FOG telemetry',
+                'nodes_count' => $online . ' / ' . count($nodes),
+                'nodes_sub' => $online === count($nodes) ? 'All nodes online' : (count($nodes) - $online) . ' node(s) unreachable',
+                'total_used' => $totalCap > 0 ? self::humanBytes($totalUsed) : '—',
+                'total_used_sub' => $totalCap > 0 ? "{$usedPct}% of " . self::humanBytes($totalCap) : 'Disk usage unavailable',
+                'available_capacity' => $totalCap > 0 ? self::humanBytes($free) : '—',
+                'available_sub' => 'Across ' . count($storageGroupsFormatted) . ' storage group(s)',
+                'replication_status' => count($imagesRaw) . ' images',
+                'replication_sub' => self::humanBytes($imagesBytes) . ' stored in images',
             ],
             'nodes' => $nodes,
             'storage_groups' => $storageGroupsFormatted,
             'services' => [
-                ['name' => 'NFS export', 'status' => 'Healthy', 'tone' => 'ok'],
-                ['name' => 'TFTP service', 'status' => 'Healthy', 'tone' => 'ok'],
-                ['name' => 'Image replicator', 'status' => 'Healthy', 'tone' => 'ok'],
-                ['name' => 'Snapin replicator', 'status' => 'Healthy', 'tone' => 'ok'],
-                ['name' => 'FOG scheduler', 'status' => 'Healthy', 'tone' => 'ok'],
+                ['name' => 'FOG API', 'status' => 'Responding', 'tone' => 'ok'],
+                ['name' => 'Storage nodes online', 'status' => $online . ' / ' . count($nodes), 'tone' => $online === count($nodes) ? 'ok' : 'warn'],
+                ['name' => 'Active tasks', 'status' => (string)($overview['counts']['tasks'] ?? 0), 'tone' => 'ok'],
             ],
-            'services_footer' => 'Live FOG node status',
+            'services_footer' => 'Last sample · ' . date('H:i:s'),
             'disk_allocation' => [
-                'title' => 'fog-primary · disk allocation',
-                'images_gb' => 684,
-                'snapins_gb' => 94,
-                'other_gb' => 502,
-                'free_gb' => 720,
-                'total_gb' => 2000,
+                'title' => $meta['node'] . ' · disk allocation',
+                'images_gb' => $gb($imagesBytes),
+                'snapins_gb' => $gb($snapinBytes),
+                'other_gb' => max(0, $gb($mUsed) - $gb($imagesBytes) - $gb($snapinBytes)),
+                'free_gb' => $gb(max(0.0, $mTotal - $mUsed)),
+                'total_gb' => max(1, $gb($mTotal)),
             ],
             'replication_notice' => [
                 'title' => 'Storage status',
-                'text' => 'Storage nodes and replication queues reflect current FOG configuration.',
+                'text' => $totalCap > 0
+                    ? 'Disk usage is read from each node\'s /fog/status/freespace.php.'
+                    : 'Disk usage could not be read from the storage nodes (check that the nodes are reachable from this dashboard).',
             ],
-            'server_meta' => [
-                'node' => 'fog-primary',
-                'ip' => '10.0.0.1',
-                'version' => 'v1.5.10',
-                'label' => 'LIVE FOG API CONNECTED',
-            ],
+            'server_meta' => $meta,
         ];
+    }
+
+    /**
+     * Zjistí volné/obsazené místo na storage nodu (stejně jako FOG dashboard).
+     *
+     * @return array{total: float, used: float, free: float}|null
+     */
+    private function nodeDiskUsage(string $ip, string $path, string $webroot = '/fog'): ?array
+    {
+        if ($ip === '' || !function_exists('curl_init')) {
+            return null;
+        }
+        $scheme = parse_url($this->baseUrl, PHP_URL_SCHEME) ?: 'http';
+        $webroot = '/' . trim($webroot !== '' ? $webroot : '/fog', '/');
+        $url = sprintf('%s://%s%s/status/freespace.php?path=%s', $scheme, $ip, $webroot, base64_encode($path));
+        $ch = curl_init($url);
+        if ($ch === false) {
+            return null;
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_TIMEOUT => 4,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0,
+        ]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if (!is_string($body) || $code !== 200) {
+            return null;
+        }
+        $d = json_decode($body, true);
+        if (!is_array($d) || !isset($d['free'], $d['used'])) {
+            return null;
+        }
+        $free = (float)$d['free'];
+        $used = (float)$d['used'];
+        return ['total' => $free + $used, 'used' => $used, 'free' => $free];
     }
 
     /**
@@ -982,84 +1126,103 @@ class FogClient
             return $this->getDemoSnapinsData();
         }
 
-        $overview =$this->getOverviewData();
-        $snapinsRes =$this->request('snapin');
-        $groupsRes =$this->request('group');
+        $overview = $this->getOverviewData();
+        $snapinsRaw = $this->listItems('snapin');
+        $assocRaw = $this->listItems('snapinassociation');
+        $groupsRaw = $this->listItems('group');
+        $groupAssoc = $this->listItems('groupassociation');
+        $sgRaw = $this->listItems('storagegroup');
 
-        /** @var array<int, array<string, mixed>> $snapinsRaw */$snapinsRaw = is_array($snapinsRes['snapins'] ?? null) ? $snapinsRes['snapins'] : [];
-        /** @var array<int, array<string, mixed>> $groupsRaw */$groupsRaw = is_array($groupsRes['groups'] ?? null) ? $groupsRes['groups'] : [];
+        $sgMap = [];
+        foreach ($sgRaw as $sg) {
+            $sgMap[(int)($sg['id'] ?? 0)] = (string)($sg['name'] ?? 'default');
+        }
+        $hostsBySnapin = [];
+        foreach ($assocRaw as $a) {
+            $hostsBySnapin[(int)($a['snapinID'] ?? 0)][(int)($a['hostID'] ?? 0)] = true;
+        }
+        $groupMembers = [];
+        foreach ($groupAssoc as $a) {
+            $groupMembers[(int)($a['groupID'] ?? 0)][(int)($a['hostID'] ?? 0)] = true;
+        }
 
         $readyCount = 0;
         $snapins = [];
-        $hostsTotal = (int)($overview['counts']['hosts'] ?? 0);
+        $coveredHosts = [];
+        $totalBytes = 0.0;
 
-        foreach ($snapinsRaw as$idx => $sp) {$id = (int)($sp['id'] ?? ($idx + 1));
-            $name = (string)($sp['name'] ?? 'Snapin-Package');
-            $file = (string)($sp['file'] ?? 'installer.msi');
-            $args = (string)($sp['args'] ?? '/qn');
-            $runWith = (string)($sp['runWith'] ?? 'msiexec.exe');
-            $isEnabled = ((string)($sp['isEnabled'] ?? '1')) === '1';
-            $state =$isEnabled ? 'Ready' : 'Draft';
+        foreach ($snapinsRaw as $sp) {
+            $id = (int)($sp['id'] ?? 0);
+            $file = (string)($sp['file'] ?? '');
+            $isEnabled = (string)($sp['isEnabled'] ?? '1') === '1';
+            $isEnabled && $readyCount++;
+            $hosts = $hostsBySnapin[$id] ?? [];
+            $coveredHosts += $hosts;
+            $size = (float)($sp['size'] ?? 0);
+            $totalBytes += $size;
 
-            if ($isEnabled) {$readyCount++;
+            $assignedGroups = [];
+            foreach ($groupsRaw as $g) {
+                $members = $groupMembers[(int)($g['id'] ?? 0)] ?? [];
+                $overlap = count(array_intersect_key($members, $hosts));
+                if ($overlap > 0) {
+                    $assignedGroups[] = [
+                        'name' => (string)($g['name'] ?? 'Group'),
+                        'hosts' => $overlap,
+                        'delivery' => $overlap === count($members) ? 'All members' : 'Partial',
+                    ];
+                }
             }
+
+            $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+            $runWith = (string)($sp['runWith'] ?? '');
+            $sgId = (int)($sp['storagegroupID'] ?? 0);
 
             $snapins[] = [
                 'id' => $id,
-                'name' => $name,
-                'version_type' => '1.0 · ' . strtoupper(pathinfo($file, PATHINFO_EXTENSION) ?: 'PKG'),
-                'file_size' => '—',
-                'assignments' => "{$hostsTotal} hosts",
-                'updated_utc' => (string)($sp['createdTime'] ?? 'Live API'),
-                'state' => $state,
-                'type_family' => str_ends_with(strtolower($file), '.msi') ? 'msi' : 'exe',
-                'installer' => $file,
-                'run_with' => $runWith !== '' ?$runWith : 'msiexec.exe',
-                'reboot_after' => ((string)($sp['reboot'] ?? '0')) === '1' ? 'Yes' : 'No',
+                'name' => (string)($sp['name'] ?? 'Snapin'),
+                'description' => (string)($sp['description'] ?? ''),
+                'version_type' => strtoupper($ext !== '' ? $ext : 'pkg'),
+                'file_size' => $size > 0 ? self::humanBytes($size) : '—',
+                'assignments' => count($hosts) . ' hosts',
+                'assign_count' => count($hosts),
+                'updated_utc' => self::fogDate($sp['createdTime'] ?? '', '—'),
+                'state' => $isEnabled ? 'Ready' : 'Draft',
+                'type_family' => in_array($ext, ['msi', 'exe', 'ps1', 'bat'], true) ? $ext : 'exe',
+                'installer' => $file !== '' ? $file : '—',
+                'file' => $file,
+                'run_with' => $runWith !== '' ? $runWith : '(direct)',
+                'runWith' => $runWith,
+                'runWithArgs' => (string)($sp['runWithArgs'] ?? ''),
+                'reboot_after' => (string)($sp['reboot'] ?? '0') === '1' ? 'Yes' : 'No',
+                'reboot' => (string)($sp['reboot'] ?? '0') === '1',
                 'return_code' => '0 · Success',
-                'storage_group' => 'default',
-                'timeout' => (int)($sp['timeout'] ?? 0) > 0 ? ((int)$sp['timeout'] . ' minutes') : '15 minutes',
-                'arguments' => $args !== '' ?$args : '/qn /norestart',
-                'assigned_groups' => [],
+                'storage_group' => $sgMap[$sgId] ?? 'default',
+                'timeout' => (int)($sp['timeout'] ?? 0) > 0 ? ((int)$sp['timeout'] . ' s') : 'No timeout',
+                'timeout_raw' => (int)($sp['timeout'] ?? 0),
+                'arguments' => trim($runWith . ' ' . (string)($sp['runWithArgs'] ?? '') . ' ' . $file . ' ' . (string)($sp['args'] ?? '')),
+                'args' => (string)($sp['args'] ?? ''),
+                'assigned_groups' => $assignedGroups,
             ];
         }
-
-        $groupList = [];
-        foreach ($groupsRaw as $g) {$groupList[] = [
-                'name' => (string)($g['name'] ?? 'Group'),
-                'hosts' => 0,
-                'delivery' => 'After imaging',
-            ];
-        }
-        if (!empty($snapins) && empty($snapins[0]['assigned_groups'])) {
-            $snapins[0]['assigned_groups'] = array_slice($groupList, 0, 3);
-        }
+        usort($snapins, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
 
         return [
             'counts' => $overview['counts'],
-            'demo_banner' => [
-                'badge' => 'LIVE API',
-                'text' => 'Connected to FOG snapin endpoints.',
-                'meta' => 'LIVE · FOG API',
-            ],
+            'demo_banner' => null,
             'stats' => [
                 'packages_count' => (string)count($snapins),
-                'packages_sub' => "{$readyCount} ready · " . max(0, count($snapins) -$readyCount) . ' draft',
-                'host_coverage' => (string)$hostsTotal,
-                'host_coverage_sub' => 'Assigned to hosts',
-                'runs_today' => '—',
-                'runs_today_sub' => 'Live FOG client queue',
-                'package_library' => '—',
-                'package_library_sub' => 'Current package files',
+                'packages_sub' => "{$readyCount} enabled · " . (count($snapins) - $readyCount) . ' disabled',
+                'host_coverage' => (string)count($coveredHosts),
+                'host_coverage_sub' => 'Hosts with at least one snapin',
+                'runs_today' => (string)count(array_filter($overview['active_tasks'] ?? [], static fn(array $t): bool => str_contains(strtolower((string)($t['type'] ?? '')), 'snapin'))),
+                'runs_today_sub' => 'Active snapin tasks',
+                'package_library' => self::humanBytes($totalBytes),
+                'package_library_sub' => 'Total package size',
             ],
             'snapins' => $snapins,
-            'client_note' => 'FOG client applies assigned snapins after imaging completes.',
-            'server_meta' => [
-                'node' => 'fog-primary',
-                'ip' => '10.0.0.1',
-                'version' => 'v1.5.10',
-                'label' => 'LIVE FOG API CONNECTED',
-            ],
+            'client_note' => 'The FOG client installs assigned snapins at its next check-in (after imaging or when a snapin task is created).',
+            'server_meta' => $this->serverMeta(),
         ];
     }
 
@@ -1242,73 +1405,101 @@ class FogClient
         }
 
         $overview = $this->getOverviewData();
-        $printersRes = $this->request('printer');
+        $printersRaw = $this->listItems('printer');
+        $assocRaw = $this->listItems('printerassociation');
 
-        /** @var array<int, array<string, mixed>> $printersRaw */
-        $printersRaw = is_array($printersRes['printers'] ?? null) ? $printersRes['printers'] : [];
+        $hostById = [];
+        foreach ($overview['hosts'] as $h) {
+            $hostById[(int)$h['id']] = $h;
+        }
+        $assocByPrinter = [];
+        foreach ($assocRaw as $a) {
+            $assocByPrinter[(int)($a['printerID'] ?? 0)][] = $a;
+        }
 
         $printers = [];
-        $assignedTotal = 0;
+        $assignedHosts = [];
+        $groupNames = [];
 
-        foreach ($printersRaw as $idx => $p) {
-            $id = (int)($p['id'] ?? ($idx + 1));
-            $name = (string)($p['name'] ?? 'PRINTER-01');
-            $model = (string)($p['model'] ?? 'Network Printer');
-            $ip = (string)($p['ip'] ?? '10.0.0.50');
-            $port = (string)($p['port'] ?? $ip);
-            $config = (string)($p['config'] ?? 'TCP/IP');
-            $pType = strtolower($config) === 'network' ? 'network' : 'tcpip';
-            $count = (int)($p['hostsCount'] ?? 0);
-            $assignedTotal += $count;
+        foreach ($printersRaw as $p) {
+            $id = (int)($p['id'] ?? 0);
+            $name = (string)($p['name'] ?? 'Printer');
+            $config = (string)($p['config'] ?? 'Local');
+            $ip = (string)($p['ip'] ?? '');
+            $assocs = $assocByPrinter[$id] ?? [];
+            $preview = [];
+            $groupsOfHosts = [];
+            $isDefaultAny = false;
+            foreach ($assocs as $a) {
+                $hid = (int)($a['hostID'] ?? 0);
+                $assignedHosts[$hid] = true;
+                $isDefault = (string)($a['isDefault'] ?? '0') === '1';
+                $isDefaultAny = $isDefaultAny || $isDefault;
+                $host = $hostById[$hid] ?? null;
+                if ($host !== null) {
+                    $groupsOfHosts[$host['group']] = true;
+                    if (count($preview) < 8) {
+                        $preview[] = ['host' => $host['name'], 'group' => $host['group'], 'status' => $isDefault ? 'Default' : 'Installed'];
+                    }
+                }
+            }
+            $groupLabel = $groupsOfHosts === [] ? 'Not assigned' : implode(', ', array_slice(array_keys($groupsOfHosts), 0, 2));
+            foreach (array_keys($groupsOfHosts) as $gn) {
+                $groupNames[$gn] = true;
+            }
 
             $printers[] = [
                 'id' => $id,
                 'name' => $name,
-                'model' => $model,
-                'address_queue' => $ip,
-                'assignment' => "Assigned hosts · {$count}",
-                'group_slug' => 'default',
-                'type_family' => $pType,
-                'badge_label' => 'Managed definition',
-                'type_label' => strtoupper($config),
-                'ip_address' => $ip,
-                'port_queue' => $port,
-                'assigned_group' => 'All groups',
-                'default_printer' => 'No',
-                'driver_title' => $model,
-                'driver_path' => "\\\\fog-primary\\drivers\\{$name}",
-                'driver_arch' => 'Windows x64 · Live API',
-                'host_preview' => [],
+                'model' => (string)($p['model'] ?? ''),
+                'address_queue' => $ip !== '' ? $ip : (string)($p['port'] ?? ''),
+                'assignment' => 'Assigned hosts · ' . count($assocs),
+                'group_slug' => strtolower((string)preg_replace('/[^a-z0-9]+/i', '-', $groupLabel)),
+                'group_names' => array_keys($groupsOfHosts),
+                'type_family' => strtolower($config) === 'network' ? 'network' : 'tcpip',
+                'badge_label' => $config . ' printer',
+                'type_label' => $config,
+                'config' => $config,
+                'ip_address' => $ip !== '' ? $ip : '—',
+                'ip' => $ip,
+                'port_queue' => (string)($p['port'] ?? ''),
+                'port' => (string)($p['port'] ?? ''),
+                'assigned_group' => $groupLabel,
+                'default_printer' => $isDefaultAny ? 'Yes' : 'No',
+                'driver_title' => (string)($p['model'] ?? '') !== '' ? (string)$p['model'] : 'No driver model',
+                'driver_path' => (string)($p['file'] ?? '') !== '' ? (string)$p['file'] : '—',
+                'file' => (string)($p['file'] ?? ''),
+                'configFile' => (string)($p['configFile'] ?? ''),
+                'driver_arch' => (string)($p['configFile'] ?? '') !== '' ? 'Config: ' . (string)$p['configFile'] : '',
+                'description' => (string)($p['description'] ?? ''),
+                'host_preview' => $preview,
             ];
+        }
+        usort($printers, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
+
+        $filters = [];
+        foreach (array_keys($groupNames) as $gn) {
+            $filters[] = ['slug' => strtolower((string)preg_replace('/[^a-z0-9]+/i', '-', $gn)), 'label' => $gn];
         }
 
         return [
             'counts' => $overview['counts'],
-            'demo_banner' => [
-                'badge' => 'LIVE API',
-                'text' => 'Connected to FOG printer definitions.',
-                'meta' => 'LIVE · FOG API',
-            ],
+            'demo_banner' => null,
             'stats' => [
                 'managed_printers' => (string)count($printers),
-                'managed_sub' => 'FOG client definitions',
-                'assigned_hosts' => (string)$assignedTotal,
-                'assigned_sub' => 'Across host assignments',
-                'driver_definitions' => (string)count($printers),
-                'driver_sub' => 'Windows x64 packages',
-                'client_assignments' => 'Ready',
-                'client_sub' => 'Applied at next client check-in',
+                'managed_sub' => 'Printer definitions in FOG',
+                'assigned_hosts' => (string)count($assignedHosts),
+                'assigned_sub' => 'Hosts with at least one printer',
+                'driver_definitions' => (string)count(array_filter($printers, static fn(array $p): bool => $p['file'] !== '')),
+                'driver_sub' => 'Printers with a driver file',
+                'client_assignments' => (string)count($assocRaw),
+                'client_sub' => 'Host ↔ printer assignments',
             ],
             'printers' => $printers,
-            'groups_filter' => [],
+            'groups_filter' => $filters,
             'preview_header_label' => 'Manage hosts ↗',
-            'preview_note' => 'Printer definitions are applied by the FOG client according to host assignment.',
-            'server_meta' => [
-                'node' => 'fog-primary',
-                'ip' => '10.0.0.1',
-                'version' => 'v1.5.10',
-                'label' => 'LIVE FOG API CONNECTED',
-            ],
+            'preview_note' => 'Printers are installed by the FOG client at its next check-in.',
+            'server_meta' => $this->serverMeta(),
         ];
     }
 
@@ -1508,69 +1699,62 @@ class FogClient
             return $this->getDemoUsersData();
         }
 
-        $overview =$this->getOverviewData();
-        $usersRes =$this->request('user');
+        $overview = $this->getOverviewData();
+        $usersRaw = $this->listItems('user');
 
-        /** @var array<int, array<string, mixed>> $usersRaw */$usersRaw = is_array($usersRes['users'] ?? null) ? $usersRes['users'] : [];
-
-        $users = [];$activeCount = 0;
-        $disabledCount = 0;
-
-        foreach ($usersRaw as $idx =>$u) {
-            $id = (int)($u['id'] ?? ($idx + 1));$username = (string)($u['name'] ?? 'user');$typeId = (string)($u['type'] ?? '0');$role = $typeId === '1' ? 'Read only' : 'Administrator';$isActive = $idx !== 0 || $username !== 'disabled';
-            if ($isActive) {$activeCount++;
-            } else {
-                $disabledCount++;
-            }
-
-            $initials = strtoupper(substr(preg_replace('/[^A-Za-z]/', '',$username) ?: 'US', 0, 2));
+        $users = [];
+        foreach ($usersRaw as $u) {
+            $id = (int)($u['id'] ?? 0);
+            $username = (string)($u['name'] ?? 'user');
+            $display = trim((string)($u['display'] ?? ''));
+            $type = (int)($u['type'] ?? 0);
+            $role = $type === 1 ? 'Mobile / Read only' : 'Administrator';
+            $apiEnabled = (string)($u['api'] ?? '0') === '1';
+            $initials = strtoupper(substr((string)preg_replace('/[^A-Za-z]/', '', $display !== '' ? $display : $username) ?: 'US', 0, 2));
 
             $users[] = [
                 'id' => $id,
                 'username' => $username,
-                'display_name' => $username,
+                'display_name' => $display !== '' ? $display : $username,
+                'display' => $display,
+                'type' => $type,
                 'role' => $role,
-                'role_slug' => strtolower(str_replace(' ', '-', $role)),
-                'last_sign_in' => 'Live FOG API',
-                'source_ip' => '10.0.0.1',
-                'state' => $isActive ? 'Active' : 'Disabled',
+                'role_slug' => $type === 1 ? 'read-only' : 'administrator',
+                'last_sign_in' => 'Created ' . self::fogDate($u['createdTime'] ?? '', '—'),
+                'source_ip' => $apiEnabled ? 'API enabled' : 'API disabled',
+                'state' => 'Active',
                 'initials' => $initials,
-                'account_type' => 'FOG console account',
-                'password_changed' => 'Managed in FOG',
-                'can_disable' => $idx > 0,
+                'account_type' => 'FOG console account' . ($apiEnabled ? ' · API access' : ''),
+                'password_changed' => 'Created by ' . (string)($u['createdBy'] ?? '—'),
+                'can_disable' => count($usersRaw) > 1,
             ];
         }
+        usort($users, static fn(array $a, array $b): int => strnatcasecmp($a['username'], $b['username']));
+
+        $admins = count(array_filter($users, static fn(array $x): bool => $x['type'] !== 1));
+        $readonly = count($users) - $admins;
 
         return [
             'counts' => $overview['counts'],
-            'demo_banner' => [
-                'badge' => 'LIVE API',
-                'text' => 'Connected to FOG console user accounts.',
-                'meta' => 'LIVE · FOG API',
-            ],
+            'demo_banner' => null,
             'stats' => [
                 'console_accounts' => (string)count($users),
-                'console_sub' => "{$activeCount} active · {$disabledCount} disabled",
-                'administrators' => (string)count(array_filter($users, static fn(array $x): bool =>$x['role'] === 'Administrator')),
+                'console_sub' => 'FOG user accounts',
+                'administrators' => (string)$admins,
                 'admin_sub' => 'Full console access',
-                'technicians' => (string)count(array_filter($users, static fn(array $x): bool =>$x['role'] === 'Technician')),
-                'tech_sub' => 'Active operations accounts',
-                'readonly_accounts' => (string)count(array_filter($users, static fn(array $x): bool =>$x['role'] === 'Read only')),
-                'readonly_sub' => 'Inventory and reporting access',
+                'technicians' => (string)count(array_filter($usersRaw, static fn(array $u): bool => (string)($u['api'] ?? '0') === '1')),
+                'tech_sub' => 'Accounts with API access',
+                'readonly_accounts' => (string)$readonly,
+                'readonly_sub' => 'Mobile / limited accounts',
             ],
             'users' => $users,
             'permissions' => [
                 ['capability' => 'Inventory and reports', 'admin' => true, 'tech' => true, 'readonly' => true],
-                ['capability' => 'Deploy and capture', 'admin' => true, 'tech' => true, 'readonly' => false],
+                ['capability' => 'Deploy and capture', 'admin' => true, 'tech' => true, 'readonly' => true],
                 ['capability' => 'Users and configuration', 'admin' => true, 'tech' => false, 'readonly' => false],
                 ['capability' => 'Storage and package editing', 'admin' => true, 'tech' => false, 'readonly' => false],
             ],
-            'server_meta' => [
-                'node' => 'fog-primary',
-                'ip' => '10.0.0.1',
-                'version' => 'v1.5.10',
-                'label' => 'LIVE FOG API CONNECTED',
-            ],
+            'server_meta' => $this->serverMeta(),
         ];
     }
 
@@ -1726,83 +1910,126 @@ class FogClient
             return $this->getDemoReportsData();
         }
 
-        $overview =$this->getOverviewData();
-        $hostsRes =$this->request('host');
-        $imagesRes =$this->request('image');
+        $overview = $this->getOverviewData();
+        $images = $this->getImagesData()['images'];
+        $logs = $this->listItems('imaginglog');
+        $allTasks = $this->listItems('task');
 
-        /** @var array<int, array<string, mixed>> $hostsRaw */$hostsRaw = is_array($hostsRes['hosts'] ?? null) ? $hostsRes['hosts'] : [];
-        /** @var array<int, array<string, mixed>> $imagesRaw */$imagesRaw = is_array($imagesRes['images'] ?? null) ? $imagesRes['images'] : [];
+        $hostById = [];
+        foreach ($overview['hosts'] as $h) {
+            $hostById[(int)$h['id']] = $h;
+        }
+
+        // Posledních 7 dní – počet deployů z imaging logu
+        $days = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $d = date('Y-m-d', strtotime("-{$i} days"));
+            $days[$d] = 0;
+        }
+        $deployCountByImage = [];
+        $durations = [];
+        $history = [];
+        usort($logs, static fn(array $a, array $b): int => (int)($b['id'] ?? 0) <=> (int)($a['id'] ?? 0));
+        foreach ($logs as $l) {
+            $start = strtotime((string)($l['start'] ?? '')) ?: 0;
+            $finish = strtotime((string)($l['finish'] ?? '')) ?: 0;
+            $day = $start ? date('Y-m-d', $start) : '';
+            $type = strtolower((string)($l['type'] ?? ''));
+            $isDeploy = !str_contains($type, 'up') && !str_contains($type, 'capture');
+            if ($isDeploy && isset($days[$day])) {
+                $days[$day]++;
+            }
+            $img = (string)($l['image'] ?? '');
+            if ($isDeploy && $img !== '') {
+                $deployCountByImage[$img] = ($deployCountByImage[$img] ?? 0) + 1;
+            }
+            if ($start && $finish > $start) {
+                $durations[] = $finish - $start;
+            }
+            if (count($history) < 50) {
+                $hid = (int)($l['hostID'] ?? 0);
+                $history[] = [
+                    'host' => (string)($hostById[$hid]['name'] ?? ('Host #' . $hid)),
+                    'group' => (string)($hostById[$hid]['group'] ?? '—'),
+                    'image' => $img !== '' ? $img : '—',
+                    'completed' => $finish ? date('d.m.Y H:i', $finish) : ($start ? 'Started ' . date('d.m. H:i', $start) : '—'),
+                    'duration' => $start && $finish > $start ? gmdate('H:i:s', $finish - $start) : '—',
+                    'result' => $finish ? 'Success' : 'Incomplete',
+                ];
+            }
+        }
+
+        $success = count(array_filter($allTasks, static fn(array $t): bool => (int)($t['stateID'] ?? 0) === 4));
+        $failed = count(array_filter($allTasks, static fn(array $t): bool => in_array((int)($t['stateID'] ?? 0), [5, 6, 7], true)));
+        $total = $success + $failed;
+        $rate = $total > 0 ? round($success / $total * 100, 1) : 0;
+        $avg = $durations !== [] ? (int)round(array_sum($durations) / count($durations)) : 0;
+
+        $max = max(1, ...array_values($days));
+        $daily = [];
+        foreach ($days as $d => $c) {
+            $daily[] = ['label' => $d === date('Y-m-d') ? 'Today' : date('D d.m.', strtotime($d)), 'count' => $c, 'highlight' => $c === $max && $c > 0];
+        }
 
         $hostInventory = [];
-        foreach (array_slice($hostsRaw, 0, 20) as $h) {$hostInventory[] = [
-                'host' => (string)($h['name'] ?? 'HOST'),
-                'mac' => (string)($h['mac'] ?? '00:00:00:00:00:00'), 'ip' => (string)($h['ip'] ?? '—'),
-                'os' => (string)($h['os'] ?? 'Linux / Windows'),
-                'image' => (string)($h['image'] ?? '—'),
+        foreach ($overview['hosts'] as $h) {
+            $hostInventory[] = [
+                'host' => $h['name'],
+                'mac' => $h['mac'],
+                'ip' => $h['ip'],
+                'os' => $h['manufacturer'] . ' · ' . $h['cpu'] . ' · ' . $h['ram'],
+                'image' => $h['image'],
             ];
         }
 
         $imageUsage = [];
-        foreach (array_slice($imagesRaw, 0, 20) as $img) {$imageUsage[] = [
-                'image' => (string)($img['name'] ?? 'Image'),
-                'os' => (string)($img['os'] ?? '—'),
-                'size' => (string)($img['size'] ?? '—'),
-                'deployments' => (int)($img['deployments'] ?? 0),
+        foreach ($images as $img) {
+            $imageUsage[] = [
+                'image' => $img['name'],
+                'os' => $img['os'],
+                'size' => $img['size'],
+                'deployments' => $deployCountByImage[$img['name']] ?? 0,
             ];
+        }
+
+        $audit = [];
+        foreach ($this->getHistory('', 30) as $h) {
+            $audit[] = ['time' => $h['time'], 'actor' => $h['actor'], 'action' => $h['action'], 'target' => $h['ip']];
         }
 
         return [
             'counts' => $overview['counts'],
-            'demo_banner' => [
-                'badge' => 'LIVE API',
-                'text' => 'Connected to FOG reporting data.',
-                'meta' => 'LIVE · FOG API',
-            ],
-            'date_range_label' => 'Live FOG snapshot · Current',
+            'demo_banner' => null,
+            'date_range_label' => 'Last 7 days · ' . date('d.m.', strtotime('-6 days')) . ' – ' . date('d.m.Y'),
             'stats' => [
-                'deployments' => (string)($overview['counts']['tasks'] ?? 0),
-                'deployments_delta' => 'Live FOG queue',
-                'success_rate' => '—',
-                'success_sub' => 'Historical task log',
-                'avg_deploy_time' => '—',
-                'avg_deploy_sub' => 'Based on recent tasks',
-                'data_transferred' => '—',
-                'data_transferred_sub' => 'Deployment and capture traffic',
+                'deployments' => (string)array_sum($days),
+                'deployments_delta' => 'Deployments in the last 7 days',
+                'success_rate' => $total > 0 ? $rate . '%' : '—',
+                'success_sub' => "{$success} completed · {$failed} cancelled/failed (all time)",
+                'avg_deploy_time' => $avg > 0 ? gmdate('H:i:s', $avg) : '—',
+                'avg_deploy_sub' => 'Average imaging duration',
+                'data_transferred' => (string)count($logs),
+                'data_transferred_sub' => 'Imaging log entries',
             ],
-            'daily_deployments' => [
-                ['label' => 'Day 1', 'count' => 12, 'highlight' => false],
-                ['label' => 'Day 2', 'count' => 19, 'highlight' => false],
-                ['label' => 'Day 3', 'count' => 9, 'highlight' => false],
-                ['label' => 'Day 4', 'count' => 28, 'highlight' => true],
-                ['label' => 'Day 5', 'count' => 15, 'highlight' => false],
-                ['label' => 'Day 6', 'count' => 22, 'highlight' => false],
-                ['label' => 'Today', 'count' => 18, 'highlight' => false],
-            ],
-            'daily_total_label' => 'Recent window · 7 days',
+            'daily_deployments' => $daily,
+            'daily_total_label' => array_sum($days) . ' deployments · 7 days',
             'outcomes' => [
-                'rate_label' => '100%',
-                'successful' => 1,
-                'failed' => 0,
-                'total_label' => '1 total',
-                'caption' => 'Active FOG tasks snapshot',
+                'rate_label' => $total > 0 ? $rate . '%' : '—',
+                'successful' => $success,
+                'failed' => $failed,
+                'total_label' => $total . ' total',
+                'caption' => 'All finished FOG tasks',
             ],
-            'history' => [],
+            'history' => $history,
             'host_inventory' => $hostInventory,
             'image_usage' => $imageUsage,
-            'audit_history' => [
-                ['time' => 'Live API', 'actor' => 'fog-api', 'action' => 'Fetched host & image telemetry', 'target' => 'fog-primary'],
-            ],
+            'audit_history' => $audit,
             'quick_exports' => [
-                'host_inventory_sub' => count($hostInventory) . ' hosts loaded from FOG API',
-                'image_usage_sub' => count($imageUsage) . ' images registered in FOG',
-                'task_failures_sub' => 'Review failed imaging tasks in log',
+                'host_inventory_sub' => count($hostInventory) . ' hosts',
+                'image_usage_sub' => count($imageUsage) . ' images',
+                'task_failures_sub' => $failed . ' cancelled / failed tasks',
             ],
-            'server_meta' => [
-                'node' => 'fog-primary',
-                'ip' => '10.0.0.1',
-                'version' => 'v1.5.10',
-                'label' => 'LIVE FOG API CONNECTED',
-            ],
+            'server_meta' => $this->serverMeta(),
         ];
     }
 
@@ -1920,134 +2147,69 @@ class FogClient
      */
     public function getConfigurationData(): array
     {
+        $meta = $this->serverMeta();
+
         if ($this->demoMode) {
-            return $this->getDemoConfigurationData();
+            $raw = [
+                ['id' => 1, 'category' => 'General Settings', 'name' => 'FOG_HOST_LOOKUP', 'value' => '1', 'description' => 'Ping hosts to determine online status.'],
+                ['id' => 2, 'category' => 'General Settings', 'name' => 'FOG_DEFAULT_LOCALE', 'value' => 'en', 'description' => 'Default language of the FOG web UI.'],
+                ['id' => 3, 'category' => 'FOG Boot Settings', 'name' => 'FOG_PXE_MENU_TIMEOUT', 'value' => '3', 'description' => 'Seconds before the default PXE menu entry boots.'],
+                ['id' => 4, 'category' => 'FOG Boot Settings', 'name' => 'FOG_TFTP_PXE_KERNEL', 'value' => 'bzImage', 'description' => 'Kernel used for 64-bit clients.'],
+                ['id' => 5, 'category' => 'FOG Boot Settings', 'name' => 'FOG_PXE_BOOT_IMAGE', 'value' => 'init.xz', 'description' => 'Init image used for 64-bit clients.'],
+                ['id' => 6, 'category' => 'Multicast Settings', 'name' => 'FOG_UDPCAST_MAXWAIT', 'value' => '10', 'description' => 'Max minutes to wait for clients before starting multicast.'],
+                ['id' => 7, 'category' => 'FOG Quick Registration', 'name' => 'FOG_QUICKREG_AUTOPOP', 'value' => '0', 'description' => 'Auto-populate host name during quick registration.'],
+                ['id' => 8, 'category' => 'API System', 'name' => 'FOG_API_ENABLED', 'value' => '1', 'description' => 'Enable the FOG REST API.'],
+            ];
+        } else {
+            $raw = $this->listItems('setting');
         }
 
-        $overview = $this->getOverviewData();
+        $categories = [];
+        foreach ($raw as $s) {
+            $cat = trim((string)($s['category'] ?? '')) ?: 'Other';
+            $name = (string)($s['name'] ?? '');
+            $isSecret = (bool)preg_match('/PASS|TOKEN|SECRET|KEY$/i', $name);
+            $categories[$cat][] = [
+                'id' => (int)($s['id'] ?? 0),
+                'name' => $name,
+                'value' => (string)($s['value'] ?? ''),
+                'description' => trim(strip_tags((string)($s['description'] ?? ''))),
+                'secret' => $isSecret,
+            ];
+        }
+        ksort($categories, SORT_NATURAL | SORT_FLAG_CASE);
+
+        $sections = [];
+        foreach ($categories as $cat => $items) {
+            usort($items, static fn(array $a, array $b): int => strcmp($a['name'], $b['name']));
+            $sections[] = [
+                'slug' => 'cat-' . substr(md5($cat), 0, 8),
+                'label' => $cat,
+                'settings' => $items,
+            ];
+        }
 
         return [
-            'counts' => $overview['counts'],
-            'demo_banner' => [
-                'badge' => 'LIVE API',
-                'text' => 'Connected to FOG server configuration.',
-                'meta' => 'LIVE · FOG API',
-            ],
-            'sections' => [
-                ['slug' => 'general', 'label' => 'General & imaging'],
-                ['slug' => 'network', 'label' => 'Network & PXE'],
-                ['slug' => 'client', 'label' => 'FOG client'],
-                ['slug' => 'scheduler', 'label' => 'Task scheduler'],
-                ['slug' => 'multicast', 'label' => 'Multicast'],
-                ['slug' => 'storage-defaults', 'label' => 'Storage defaults'],
-                ['slug' => 'auth', 'label' => 'Authentication'],
-                ['slug' => 'plugins', 'label' => 'Plugins'],
-                ['slug' => 'logs', 'label' => 'Service logs'],
-            ],
-            'server_identity' => [
-                'hostname' => 'fog-primary',
-                'ipv4' => '10.0.0.1',
-                'web_root' => '/fog/',
-                'web_protocol' => 'HTTP · port 80',
-                'timezone' => 'UTC',
-                'default_storage_group' => 'default',
-            ],
-            'imaging_defaults' => [
-                'kernel' => 'bzImage',
-                'init_image' => 'init.xz',
-                'compression' => 'zstd · level 6',
-                'pxe_timeout' => '3 seconds',
-                'enable_host_reg' => true,
-                'wake_on_lan' => true,
-                'require_confirm' => true,
-            ],
+            'counts' => $this->getOverviewData()['counts'],
+            'sections' => $sections,
+            'settings_count' => count($raw),
+            'settings_error' => $this->demoMode ? '' : $this->lastError,
             'installation' => [
-                'status_badge' => 'Live environment',
-                'version' => 'v1.5.10',
-                'server' => 'fog-primary',
-                'address' => '10.0.0.1',
+                'status_badge' => $this->demoMode ? 'Demo environment' : ($this->lastError === '' ? 'Live environment' : 'Connection error'),
+                'version' => $meta['version'],
+                'server' => $meta['node'],
+                'address' => $meta['ip'],
                 'node_role' => 'Master',
-                'snapshot_label' => 'Connected',
-                'snapshot_time' => 'Live FOG API',
+                'snapshot_label' => $this->demoMode ? 'Demo data' : 'Loaded from FOG API',
+                'snapshot_time' => date('d M Y · H:i:s'),
             ],
-            'review_note' => 'Changes apply to FOG server settings via the configured API endpoint.',
+            'review_note' => 'Changes are written directly to the FOG server global settings. Export a backup before changing boot or network settings.',
             'related_docs' => [
-                ['label' => 'Configure DHCP & PXE', 'url' => '?page=documentation'],
-                ['label' => 'Update the FOG kernel', 'url' => '?page=documentation'],
-                ['label' => 'Imaging settings reference', 'url' => '?page=documentation'],
+                ['label' => 'FOG documentation', 'url' => 'https://docs.fogproject.org/'],
+                ['label' => 'FOG API (REST) reference', 'url' => 'https://docs.fogproject.org/en/latest/reference/api/'],
+                ['label' => 'FOG forums', 'url' => 'https://forums.fogproject.org/'],
             ],
-            'server_meta' => [
-                'node' => 'fog-primary',
-                'ip' => '10.0.0.1',
-                'version' => 'v1.5.10',
-                'label' => 'LIVE FOG API CONNECTED',
-            ],
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function getDemoConfigurationData(): array
-    {
-        $overview = $this->getDemoOverviewData();
-
-        return [
-            'counts' => $overview['counts'],
-            'demo_banner' => [
-                'badge' => 'DEMO DATA',
-                'text' => 'Illustrative environment. No live server is connected.',
-                'meta' => 'SNAPSHOT · 24 OCT 2026, 14:32 UTC',
-            ],
-            'sections' => [
-                ['slug' => 'general', 'label' => 'General & imaging'],
-                ['slug' => 'network', 'label' => 'Network & PXE'],
-                ['slug' => 'client', 'label' => 'FOG client'],
-                ['slug' => 'scheduler', 'label' => 'Task scheduler'],
-                ['slug' => 'multicast', 'label' => 'Multicast'],
-                ['slug' => 'storage-defaults', 'label' => 'Storage defaults'],
-                ['slug' => 'auth', 'label' => 'Authentication'],
-                ['slug' => 'plugins', 'label' => 'Plugins'],
-                ['slug' => 'logs', 'label' => 'Service logs'],
-            ],
-            'server_identity' => [
-                'hostname' => 'fog-primary',
-                'ipv4' => '10.0.0.1',
-                'web_root' => '/fog/',
-                'web_protocol' => 'HTTP · port 80',
-                'timezone' => 'UTC',
-                'default_storage_group' => 'default',
-            ],
-            'imaging_defaults' => [
-                'kernel' => 'bzImage',
-                'init_image' => 'init.xz',
-                'compression' => 'zstd · level 6',
-                'pxe_timeout' => '3 seconds',
-                'enable_host_reg' => true,
-                'wake_on_lan' => true,
-                'require_confirm' => true,
-            ],
-            'installation' => [
-                'status_badge' => 'Demo environment',
-                'version' => 'v1.5.10',
-                'server' => 'fog-primary',
-                'address' => '10.0.0.1',
-                'node_role' => 'Master',
-                'snapshot_label' => 'Snapshot',
-                'snapshot_time' => '24 Oct 2026 · 14:32 UTC',
-            ],
-            'review_note' => 'These are illustrative settings. This static console is not connected to a live FOG server, and no configuration changes are sent.',
-            'related_docs' => [
-                ['label' => 'Configure DHCP & PXE', 'url' => '?page=documentation'],
-                ['label' => 'Update the FOG kernel', 'url' => '?page=documentation'],
-                ['label' => 'Imaging settings reference', 'url' => '?page=documentation'],
-            ],
-            'server_meta' => [
-                'node' => 'fog-primary',
-                'ip' => '10.0.0.1',
-                'version' => 'v1.5.10',
-                'label' => 'ILLUSTRATIVE SNAPSHOT · NOT CONNECTED',
-            ],
+            'server_meta' => $meta,
         ];
     }
 
@@ -2277,36 +2439,20 @@ class FogClient
             return ['ok' => false, 'message' => 'Group name is required.'];
         }
 
-        if ($this->demoMode) {
-            return ['ok' => true, 'message' => "Group \"{$cleanName}\" created (Demo mode)."];
-        }
-
-        $res =$this->request('group/create', 'POST', [
+        $res = $this->act('group/create', 'POST', [
             'name' => $cleanName,
             'description' => trim($description),
-        ]);
-
-        return !empty($res)
-            ? ['ok' => true, 'message' => "Group \"{$cleanName}\" created on FOG server."]
-            : ['ok' => false, 'message' => 'Failed to create group on FOG server.'];
+        ], "Skupina {$cleanName} byla vytvořena.");
+        unset($res['data']);
+        return $res;
     }
 
     /**
      * @return array{ok: bool, message: string}
      */
-    public function deployGroup(int $groupId): array
+    public function deployGroup(int $groupId, int $imageId = 0, bool $multicast = false): array
     {
-        if ($this->demoMode) {
-            return ['ok' => true, 'message' => "Deployment task queued for group #{$groupId} (Demo mode)."];
-        }
-
-        $res = $this->request("group/{$groupId}/task", 'POST', [
-            'taskTypeID' => 1,
-        ]);
-
-        return !empty($res)
-            ? ['ok' => true, 'message' => "Deployment task started for group #{$groupId}."]
-            : ['ok' => false, 'message' => 'Failed to schedule deployment task on FOG server.'];
+        return $this->groupTask($groupId, $multicast ? self::TASK_MULTICAST : self::TASK_DEPLOY, $imageId);
     }
 
     /**
@@ -2555,31 +2701,88 @@ class FogClient
         ];
     }
 
+    // =====================================================================
+    //  HTTP vrstva (FOG REST API)
+    // =====================================================================
+
+    /** @var array<string, array<string, mixed>> */
+    private array $getCache = [];
+    private string $lastError = '';
+    private int $lastHttpCode = 0;
+    private string $lastBody = '';
+    private string $connectionError = '';
+    private bool $serverDown = false;
+
+    /** První chyba spojení/autentizace během požadavku (pro banner v GUI). */
+    public function getConnectionError(): string
+    {
+        return $this->connectionError;
+    }
+
+    public function getLastError(): string
+    {
+        return $this->lastError;
+    }
+
     /**
-     * @param string $endpoint
-     * @param string $method
+     * Pošle požadavek na FOG API. Vrací dekódovaný JSON (nebo []).
+     * Úspěch/neúspěch lze zjistit přes $this->lastHttpCode / lastError.
+     *
      * @param array<string, mixed>|null $data
      * @return array<string, mixed>
      */
     private function request(string $endpoint, string $method = 'GET', ?array $data = null): array
     {
+        $endpoint = ltrim($endpoint, '/');
+        $cacheKey = $method . ' ' . $endpoint;
+        if ($method === 'GET' && $data === null && isset($this->getCache[$cacheKey])) {
+            $this->lastHttpCode = 200;
+            $this->lastError = '';
+            return $this->getCache[$cacheKey];
+        }
+        if ($method !== 'GET') {
+            // Po jakékoli změně zahodíme cache, aby se načetla čerstvá data.
+            $this->getCache = [];
+        }
+
+        $this->lastError = '';
+        $this->lastHttpCode = 0;
+        $this->lastBody = '';
+
+        if ($this->serverDown) {
+            // Server už v tomto požadavku jednou neodpověděl – nečekáme znovu na timeout.
+            $this->lastError = $this->connectionError;
+            return [];
+        }
+
         if (!function_exists('curl_init')) {
+            $this->lastError = 'PHP rozšíření cURL není zapnuté (php.ini → extension=curl).';
             return [];
         }
 
-        $ch = curl_init($this->baseUrl . '/fog/' . ltrim($endpoint, '/'));
+        $ch = curl_init($this->baseUrl . '/fog/' . $endpoint);
         if ($ch === false) {
+            $this->lastError = 'Nelze inicializovat cURL.';
             return [];
         }
 
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            'fog-api-token: ' . $this->apiToken,
-            'fog-user-token: ' . $this->userToken,
-            'Content-Type: application/json'
+        $timeout = defined('FOG_TIMEOUT') ? (int)constant('FOG_TIMEOUT') : 10;
+        $verify = defined('FOG_VERIFY_SSL') && constant('FOG_VERIFY_SSL');
+
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => min(5, max(1, $timeout)),
+            CURLOPT_TIMEOUT => max(2, $timeout),
+            CURLOPT_SSL_VERIFYPEER => $verify,
+            CURLOPT_SSL_VERIFYHOST => $verify ? 2 : 0,
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER => [
+                'fog-api-token: ' . $this->apiToken,
+                'fog-user-token: ' . $this->userToken,
+                'Content-Type: application/json',
+                'Accept: application/json',
+            ],
         ]);
-        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
 
         if ($data !== null) {
             $encoded = json_encode($data);
@@ -2589,14 +2792,1012 @@ class FogClient
         }
 
         $response = curl_exec($ch);
+        $this->lastHttpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = curl_error($ch);
         curl_close($ch);
 
-        if (!is_string($response) || $response === '') {
+        if ($response === false) {
+            $this->lastError = 'FOG server nedostupný (' . $this->baseUrl . '): ' . $curlErr;
+            $this->serverDown = true;
+            if ($this->connectionError === '') {
+                $this->connectionError = $this->lastError;
+            }
             return [];
         }
 
-        $decoded = json_decode($response, true);
-        return is_array($decoded) ? $decoded : [];
+        $this->lastBody = (string)$response;
+        $decoded = json_decode($this->lastBody, true);
+
+        if ($this->lastHttpCode < 200 || $this->lastHttpCode >= 300) {
+            $this->lastError = $this->describeHttpError($this->lastHttpCode, $decoded);
+            if ($this->connectionError === '' && in_array($this->lastHttpCode, [401, 403], true)) {
+                $this->connectionError = $this->lastError;
+            }
+            return [];
+        }
+
+        $result = is_array($decoded) ? $decoded : [];
+        if ($method === 'GET' && $data === null) {
+            $this->getCache[$cacheKey] = $result;
+        }
+        return $result;
+    }
+
+    /**
+     * @param mixed $decoded
+     */
+    private function describeHttpError(int $code, $decoded): string
+    {
+        $detail = '';
+        if (is_array($decoded)) {
+            $detail = (string)($decoded['error'] ?? $decoded['message'] ?? $decoded['msg'] ?? '');
+        } elseif (is_string($decoded)) {
+            $detail = $decoded;
+        }
+        if ($detail === '') {
+            $detail = trim(strip_tags(substr($this->lastBody, 0, 200)));
+        }
+
+        $base = match (true) {
+            $code === 401, $code === 403 => 'FOG odmítl tokeny (zkontrolujte FOG_API_TOKEN, User API Token a zapnuté API)',
+            $code === 404 => 'Objekt nebo endpoint nenalezen (je FOG API zapnuté a URL správná?)',
+            $code === 417 => 'FOG odmítl požadavek',
+            $code >= 500 => 'Chyba na FOG serveru',
+            default => 'FOG API vrátilo chybu',
+        };
+
+        return $base . " (HTTP {$code})" . ($detail !== '' ? ': ' . $detail : '');
+    }
+
+    private function lastOk(): bool
+    {
+        return $this->lastHttpCode >= 200 && $this->lastHttpCode < 300 && $this->lastError === '';
+    }
+
+    /**
+     * Seznam objektů dané třídy (host, group, image, ...).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function listItems(string $endpoint, ?string $key = null): array
+    {
+        $res = $this->request($endpoint);
+        $key ??= basename($endpoint) . 's';
+        $items = $res[$key] ?? null;
+        if (!is_array($items)) {
+            // Některé verze FOG vrací seznam přímo nebo pod jiným klíčem.
+            foreach ($res as $k => $v) {
+                if ($k !== 'count' && is_array($v) && array_is_list($v)) {
+                    $items = $v;
+                    break;
+                }
+            }
+        }
+        return is_array($items) ? array_values(array_filter($items, 'is_array')) : [];
+    }
+
+    /**
+     * @param array<string, mixed>|null $data
+     * @return array{ok: bool, message: string, data?: array<string, mixed>}
+     */
+    private function act(string $endpoint, string $method, ?array $data, string $successMsg, string $demoMsg = ''): array
+    {
+        if ($this->demoMode) {
+            return ['ok' => true, 'message' => ($demoMsg !== '' ? $demoMsg : $successMsg) . ' (Demo režim – na server se nic neodeslalo.)'];
+        }
+        $res = $this->request($endpoint, $method, $data);
+        if ($this->lastOk()) {
+            return ['ok' => true, 'message' => $successMsg, 'data' => $res];
+        }
+        return ['ok' => false, 'message' => $this->lastError !== '' ? $this->lastError : 'Neznámá chyba FOG API.'];
+    }
+
+    // =====================================================================
+    //  Pomocné převody hodnot z FOG
+    // =====================================================================
+
+    private static function fogDate(mixed $value, string $fallback = 'Never'): string
+    {
+        $s = trim((string)$value);
+        if ($s === '' || str_starts_with($s, '0000-00-00')) {
+            return $fallback;
+        }
+        $ts = strtotime($s);
+        return $ts ? date('d M Y · H:i', $ts) : $s;
+    }
+
+    private static function humanBytes(float $bytes): string
+    {
+        if ($bytes <= 0) {
+            return '0 B';
+        }
+        $units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+        $i = (int)floor(log($bytes, 1024));
+        $i = max(0, min($i, count($units) - 1));
+        return round($bytes / (1024 ** $i), $i >= 3 ? 2 : 1) . ' ' . $units[$i];
+    }
+
+    /**
+     * Velikost image – FOG ukládá "size" jako součet oddílů oddělený ":".
+     */
+    private static function imageSizeBytes(array $img): float
+    {
+        $raw = (string)($img['srvsize'] ?? '');
+        if ($raw === '' || $raw === '0') {
+            $raw = (string)($img['size'] ?? '0');
+        }
+        $sum = 0.0;
+        foreach (preg_split('/[:,]/', $raw) ?: [] as $part) {
+            $sum += (float)$part;
+        }
+        return $sum;
+    }
+
+    private static function memLabel(string $mem): string
+    {
+        if (preg_match('/(\d+)\s*kB/i', $mem, $m)) {
+            return round(((int)$m[1]) / 1048576) . ' GB';
+        }
+        return $mem !== '' ? $mem : 'Unknown';
+    }
+
+    private static function hostStatusFromTask(array $task): string
+    {
+        $stateId = (int)($task['stateID'] ?? 0);
+        return $stateId === 3 ? 'deploying' : 'queued';
+    }
+
+    private static function taskTypeName(array $task): string
+    {
+        $type = is_array($task['type'] ?? null) ? $task['type'] : [];
+        $name = (string)($type['name'] ?? '');
+        if ($name !== '') {
+            return $name;
+        }
+        return match ((int)($task['typeID'] ?? 0)) {
+            1 => 'Deploy', 2 => 'Capture', 8 => 'Multicast', 10 => 'Hardware Inventory',
+            12 => 'All Snapins', 13 => 'Single Snapin', 14 => 'Wake-Up', default => 'Task',
+        };
+    }
+
+    /**
+     * @return array{node: string, ip: string, version: string, label: string}
+     */
+    public function serverMeta(): array
+    {
+        $ip = parse_url($this->baseUrl, PHP_URL_HOST);
+        $ip = is_string($ip) && $ip !== '' ? $ip : '10.0.0.1';
+        if ($this->demoMode) {
+            return ['node' => 'fog-primary', 'ip' => '10.0.0.1', 'version' => 'v1.5.10', 'label' => 'ILLUSTRATIVE SNAPSHOT · NOT CONNECTED'];
+        }
+        $node = 'fog-server';
+        foreach ($this->listItems('storagenode') as $n) {
+            if ((string)($n['isMaster'] ?? '0') === '1') {
+                $node = (string)($n['name'] ?? $node);
+                break;
+            }
+        }
+        $label = $this->lastError === '' ? 'LIVE FOG API · CONNECTED' : 'FOG API · CONNECTION ERROR';
+        return ['node' => $node, 'ip' => $ip, 'version' => 'FOG API', 'label' => $label];
+    }
+
+    // =====================================================================
+    //  Test připojení a seznamy pro formuláře
+    // =====================================================================
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function testConnection(): array
+    {
+        if (trim($this->apiToken) === '' || trim($this->userToken) === '') {
+            return ['ok' => false, 'message' => 'Chybí FOG API token nebo User API token.'];
+        }
+        $res = $this->request('storagegroup');
+        if (!$this->lastOk()) {
+            return ['ok' => false, 'message' => $this->lastError];
+        }
+        $hosts = $this->listItems('host');
+        $count = count($this->listItems('storagegroup'));
+        return [
+            'ok' => true,
+            'message' => 'Připojeno k FOG serveru ' . $this->baseUrl . ' – nalezeno ' . count($hosts) . ' hostů a ' . $count . ' storage skupin.',
+        ];
+    }
+
+    /**
+     * Seznamy objektů (id + název) pro výběrová pole ve formulářích.
+     *
+     * @return array<string, array<int, array{id: int, name: string}>>
+     */
+    public function getLists(): array
+    {
+        $map = static function (array $items, string $nameKey = 'name'): array {
+            $out = [];
+            foreach ($items as $it) {
+                $id = (int)($it['id'] ?? 0);
+                if ($id > 0) {
+                    $out[] = ['id' => $id, 'name' => (string)($it[$nameKey] ?? ('#' . $id))];
+                }
+            }
+            usort($out, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
+            return $out;
+        };
+
+        if ($this->demoMode) {
+            $ov = $this->getDemoOverviewData();
+            $hosts = array_map(static fn(array $h): array => ['id' => (int)$h['id'], 'name' => (string)$h['name']], $ov['hosts']);
+            $groups = array_map(static fn(array $g): array => ['id' => (int)$g['id'], 'name' => (string)$g['name']], $this->getDemoGroupsData()['groups']);
+            $images = array_map(static fn(array $i): array => ['id' => (int)$i['id'], 'name' => (string)$i['name']], $this->getDemoImagesData()['images']);
+            $snapins = array_map(static fn(array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name']], $this->getDemoSnapinsData()['snapins']);
+            $printers = array_map(static fn(array $p): array => ['id' => (int)$p['id'], 'name' => (string)$p['name']], $this->getDemoPrintersData()['printers']);
+            return [
+                'hosts' => $hosts,
+                'groups' => $groups,
+                'images' => $images,
+                'snapins' => $snapins,
+                'printers' => $printers,
+                'storagegroups' => [['id' => 1, 'name' => 'default'], ['id' => 2, 'name' => 'branch-sites']],
+                'os' => self::osOptions(),
+                'imagetypes' => self::imageTypeOptions(),
+            ];
+        }
+
+        $os = $map($this->listItems('os'));
+        $types = $map($this->listItems('imagetype'));
+
+        return [
+            'hosts' => $map($this->listItems('host')),
+            'groups' => $map($this->listItems('group')),
+            'images' => $map($this->listItems('image')),
+            'snapins' => $map($this->listItems('snapin')),
+            'printers' => $map($this->listItems('printer')),
+            'storagegroups' => $map($this->listItems('storagegroup')),
+            'os' => $os !== [] ? $os : self::osOptions(),
+            'imagetypes' => $types !== [] ? $types : self::imageTypeOptions(),
+        ];
+    }
+
+    /** @return array<int, array{id: int, name: string}> */
+    private static function osOptions(): array
+    {
+        return [
+            ['id' => 9, 'name' => 'Windows 10 / 11'],
+            ['id' => 7, 'name' => 'Windows 8.1'],
+            ['id' => 5, 'name' => 'Windows 7'],
+            ['id' => 50, 'name' => 'Linux'],
+            ['id' => 51, 'name' => 'Chromium OS'],
+            ['id' => 99, 'name' => 'Other'],
+        ];
+    }
+
+    /** @return array<int, array{id: int, name: string}> */
+    private static function imageTypeOptions(): array
+    {
+        return [
+            ['id' => 1, 'name' => 'Single Disk - Resizable'],
+            ['id' => 2, 'name' => 'Multiple Partition Image - Single Disk (Not Resizable)'],
+            ['id' => 3, 'name' => 'Multiple Partition Image - All Disks (Not Resizable)'],
+            ['id' => 4, 'name' => 'Raw Image (Sector By Sector, DD, Slow)'],
+        ];
+    }
+
+    // =====================================================================
+    //  AKCE – hosty
+    // =====================================================================
+
+    public const TASK_DEPLOY = 1;
+    public const TASK_CAPTURE = 2;
+    public const TASK_MULTICAST = 8;
+    public const TASK_INVENTORY = 10;
+    public const TASK_ALL_SNAPINS = 12;
+    public const TASK_SINGLE_SNAPIN = 13;
+    public const TASK_WAKEUP = 14;
+
+    private static function normalizeMac(string $mac): string
+    {
+        $hex = strtolower((string)preg_replace('/[^0-9a-fA-F]/', '', $mac));
+        if (strlen($hex) !== 12) {
+            return '';
+        }
+        return implode(':', str_split($hex, 2));
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function createHost(string $name, string $mac, int $imageId = 0, int $groupId = 0, string $description = ''): array
+    {
+        $name = trim($name);
+        $macNorm = self::normalizeMac($mac);
+        if ($name === '' || !preg_match('/^[A-Za-z0-9_-]{1,15}$/', $name)) {
+            return ['ok' => false, 'message' => 'Neplatný název hosta (max. 15 znaků, jen písmena, čísla, - a _).'];
+        }
+        if ($macNorm === '') {
+            return ['ok' => false, 'message' => 'Neplatná MAC adresa (formát 00:11:22:33:44:55).'];
+        }
+
+        $payload = [
+            'name' => $name,
+            'macs' => [$macNorm],
+            'primac' => $macNorm,
+            'description' => $description,
+        ];
+        if ($imageId > 0) {
+            $payload['imageID'] = $imageId;
+        }
+
+        $res = $this->act('host/create', 'POST', $payload, "Host {$name} ({$macNorm}) byl zaregistrován.");
+        if ($res['ok'] && !$this->demoMode && $groupId > 0) {
+            $newId = (int)($res['data']['id'] ?? 0);
+            if ($newId <= 0) {
+                foreach ($this->listItems('host') as $h) {
+                    if (strcasecmp((string)($h['name'] ?? ''), $name) === 0) {
+                        $newId = (int)$h['id'];
+                        break;
+                    }
+                }
+            }
+            if ($newId > 0) {
+                $g = $this->assignHostsToGroup([$newId], $groupId);
+                if (!$g['ok']) {
+                    $res['message'] .= ' Přiřazení do skupiny selhalo: ' . $g['message'];
+                }
+            }
+        }
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @param array<string, mixed> $fields name, ip, description, imageID, mac
+     * @return array{ok: bool, message: string}
+     */
+    public function updateHost(int $hostId, array $fields): array
+    {
+        if ($hostId <= 0) {
+            return ['ok' => false, 'message' => 'Chybí ID hosta.'];
+        }
+        $payload = [];
+        foreach (['name', 'description', 'ip'] as $k) {
+            if (isset($fields[$k])) {
+                $payload[$k] = trim((string)$fields[$k]);
+            }
+        }
+        if (isset($fields['imageID'])) {
+            $payload['imageID'] = (int)$fields['imageID'];
+        }
+        if (!empty($fields['mac'])) {
+            $mac = self::normalizeMac((string)$fields['mac']);
+            if ($mac === '') {
+                return ['ok' => false, 'message' => 'Neplatná MAC adresa.'];
+            }
+            $payload['primac'] = $mac;
+            $payload['macs'] = [$mac];
+        }
+        if (isset($payload['name']) && !preg_match('/^[A-Za-z0-9_-]{1,15}$/', $payload['name'])) {
+            return ['ok' => false, 'message' => 'Neplatný název hosta (max. 15 znaků, jen písmena, čísla, - a _).'];
+        }
+        $res = $this->act("host/{$hostId}/edit", 'PUT', $payload, 'Host byl uložen.');
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function deleteHost(int $hostId): array
+    {
+        $res = $this->act("host/{$hostId}/delete", 'DELETE', null, "Host #{$hostId} byl smazán.");
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * Vytvoří úlohu (deploy/capture/WOL/inventura/snapin) pro hosta.
+     *
+     * @param array<string, mixed> $extra
+     * @return array{ok: bool, message: string}
+     */
+    public function hostTask(int $hostId, int $taskTypeId, array $extra = []): array
+    {
+        if ($hostId <= 0) {
+            return ['ok' => false, 'message' => 'Chybí ID hosta.'];
+        }
+        $label = self::taskTypeName(['typeID' => $taskTypeId]);
+        $payload = array_merge(['taskTypeID' => $taskTypeId], $extra);
+        $res = $this->act("host/{$hostId}/task", 'POST', $payload, "Úloha {$label} byla zařazena pro hosta #{$hostId}.");
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * Nastaví hostovi image a spustí deploy/capture.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    public function imageTaskForHost(int $hostId, int $imageId, string $kind, bool $wol = true, bool $shutdown = false): array
+    {
+        if ($imageId > 0) {
+            $upd = $this->updateHost($hostId, ['imageID' => $imageId]);
+            if (!$upd['ok']) {
+                return ['ok' => false, 'message' => 'Nepodařilo se nastavit image hostu: ' . $upd['message']];
+            }
+        }
+        $type = $kind === 'capture' ? self::TASK_CAPTURE : self::TASK_DEPLOY;
+        return $this->hostTask($hostId, $type, ['wol' => $wol ? 1 : 0, 'shutdown' => $shutdown ? 1 : 0]);
+    }
+
+    /**
+     * Hromadná akce nad více hosty.
+     *
+     * @param array<int, int> $hostIds
+     * @return array{ok: bool, message: string}
+     */
+    public function bulkHostTask(array $hostIds, int $taskTypeId, int $imageId = 0): array
+    {
+        $okCount = 0;
+        $errors = [];
+        foreach (array_unique(array_filter(array_map('intval', $hostIds))) as $id) {
+            $r = $taskTypeId === self::TASK_DEPLOY && $imageId > 0
+                ? $this->imageTaskForHost($id, $imageId, 'deploy')
+                : $this->hostTask($id, $taskTypeId, ['wol' => 1]);
+            if ($r['ok']) {
+                $okCount++;
+            } else {
+                $errors[] = "#{$id}: " . $r['message'];
+            }
+        }
+        $label = self::taskTypeName(['typeID' => $taskTypeId]);
+        $msg = "{$label}: zařazeno pro {$okCount} hostů.";
+        if ($errors) {
+            $msg .= ' Chyby: ' . implode(' | ', array_slice($errors, 0, 3));
+        }
+        if ($this->demoMode) {
+            $msg .= ' (Demo režim)';
+        }
+        return ['ok' => $okCount > 0 || $errors === [], 'message' => $msg];
+    }
+
+    // =====================================================================
+    //  AKCE – skupiny
+    // =====================================================================
+
+    /**
+     * @param array<int, int> $hostIds
+     * @return array{ok: bool, message: string}
+     */
+    public function assignHostsToGroup(array $hostIds, int $groupId): array
+    {
+        if ($groupId <= 0) {
+            return ['ok' => false, 'message' => 'Vyberte skupinu.'];
+        }
+        $hostIds = array_values(array_unique(array_filter(array_map('intval', $hostIds))));
+        if ($hostIds === []) {
+            return ['ok' => false, 'message' => 'Nevybrali jste žádné hosty.'];
+        }
+        if ($this->demoMode) {
+            return ['ok' => true, 'message' => count($hostIds) . ' hostů přiřazeno do skupiny #' . $groupId . ' (Demo režim).'];
+        }
+
+        $existing = [];
+        foreach ($this->listItems('groupassociation') as $a) {
+            $existing[(int)($a['groupID'] ?? 0) . ':' . (int)($a['hostID'] ?? 0)] = true;
+        }
+        $added = 0;
+        foreach ($hostIds as $hid) {
+            if (isset($existing[$groupId . ':' . $hid])) {
+                continue;
+            }
+            $this->request('groupassociation/create', 'POST', ['hostID' => $hid, 'groupID' => $groupId]);
+            if (!$this->lastOk()) {
+                return ['ok' => false, 'message' => "Přiřazení hosta #{$hid} selhalo: " . $this->lastError];
+            }
+            $added++;
+        }
+        return ['ok' => true, 'message' => "Do skupiny přidáno {$added} hostů (" . (count($hostIds) - $added) . ' už v ní bylo).'];
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function removeHostFromGroup(int $hostId, int $groupId): array
+    {
+        if ($this->demoMode) {
+            return ['ok' => true, 'message' => 'Host odebrán ze skupiny (Demo režim).'];
+        }
+        foreach ($this->listItems('groupassociation') as $a) {
+            if ((int)($a['groupID'] ?? 0) === $groupId && (int)($a['hostID'] ?? 0) === $hostId) {
+                $id = (int)$a['id'];
+                return $this->act("groupassociation/{$id}/delete", 'DELETE', null, 'Host byl odebrán ze skupiny.');
+            }
+        }
+        return ['ok' => false, 'message' => 'Host v této skupině není.'];
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function updateGroup(int $groupId, string $name, string $description = ''): array
+    {
+        $name = trim($name);
+        if ($name === '') {
+            return ['ok' => false, 'message' => 'Název skupiny je povinný.'];
+        }
+        $res = $this->act("group/{$groupId}/edit", 'PUT', ['name' => $name, 'description' => trim($description)], "Skupina {$name} byla uložena.");
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function deleteGroup(int $groupId): array
+    {
+        $res = $this->act("group/{$groupId}/delete", 'DELETE', null, "Skupina #{$groupId} byla smazána (hosté zůstali zachováni).");
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * Nastaví image všem členům skupiny (stejně jako FOG GUI).
+     *
+     * @return array{ok: bool, message: string}
+     */
+    public function setGroupImage(int $groupId, int $imageId): array
+    {
+        if ($imageId <= 0) {
+            return ['ok' => false, 'message' => 'Vyberte image.'];
+        }
+        if ($this->demoMode) {
+            return ['ok' => true, 'message' => "Image #{$imageId} nastaven všem členům skupiny (Demo režim)."];
+        }
+        $ids = $this->groupMemberIds($groupId);
+        if ($ids === []) {
+            return ['ok' => false, 'message' => 'Skupina nemá žádné členy.'];
+        }
+        foreach ($ids as $hid) {
+            $r = $this->updateHost($hid, ['imageID' => $imageId]);
+            if (!$r['ok']) {
+                return ['ok' => false, 'message' => "Host #{$hid}: " . $r['message']];
+            }
+        }
+        return ['ok' => true, 'message' => 'Image nastaven pro ' . count($ids) . ' hostů ve skupině.'];
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function groupMemberIds(int $groupId): array
+    {
+        $ids = [];
+        foreach ($this->listItems('groupassociation') as $a) {
+            if ((int)($a['groupID'] ?? 0) === $groupId) {
+                $ids[] = (int)($a['hostID'] ?? 0);
+            }
+        }
+        return array_values(array_filter(array_unique($ids)));
+    }
+
+    /**
+     * Úloha pro celou skupinu (deploy / multicast / capture není pro skupiny).
+     *
+     * @return array{ok: bool, message: string}
+     */
+    public function groupTask(int $groupId, int $taskTypeId, int $imageId = 0): array
+    {
+        if ($groupId <= 0) {
+            return ['ok' => false, 'message' => 'Chybí ID skupiny.'];
+        }
+        if ($imageId > 0) {
+            $set = $this->setGroupImage($groupId, $imageId);
+            if (!$set['ok']) {
+                return $set;
+            }
+        }
+        $label = self::taskTypeName(['typeID' => $taskTypeId]);
+        $res = $this->act("group/{$groupId}/task", 'POST', ['taskTypeID' => $taskTypeId, 'wol' => 1], "Úloha {$label} byla spuštěna pro skupinu #{$groupId}.");
+        unset($res['data']);
+        return $res;
+    }
+
+    // =====================================================================
+    //  AKCE – image
+    // =====================================================================
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function updateImage(int $imageId, array $fields): array
+    {
+        $payload = [];
+        foreach (['name', 'description', 'path'] as $k) {
+            if (isset($fields[$k]) && trim((string)$fields[$k]) !== '') {
+                $payload[$k] = trim((string)$fields[$k]);
+            }
+        }
+        foreach (['osID', 'imageTypeID', 'isEnabled', 'storagegroupID'] as $k) {
+            if (isset($fields[$k]) && $fields[$k] !== '') {
+                $payload[$k] = (int)$fields[$k];
+            }
+        }
+        $res = $this->act("image/{$imageId}/edit", 'PUT', $payload, 'Image byl uložen.');
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function deleteImage(int $imageId): array
+    {
+        $res = $this->act("image/{$imageId}/delete", 'DELETE', null, "Definice image #{$imageId} byla smazána (soubory na disku zůstávají).");
+        unset($res['data']);
+        return $res;
+    }
+
+    // =====================================================================
+    //  AKCE – úlohy
+    // =====================================================================
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function cancelTask(int $taskId): array
+    {
+        if ($taskId <= 0) {
+            return ['ok' => false, 'message' => 'Chybí ID úlohy.'];
+        }
+        $res = $this->act("task/{$taskId}/cancel", 'DELETE', null, "Úloha #{$taskId} byla zrušena.");
+        if (!$res['ok'] && !$this->demoMode) {
+            // Starší verze FOG: DELETE /fog/task/cancel s tělem.
+            $res = $this->act('task/cancel', 'DELETE', ['id' => $taskId], "Úloha #{$taskId} byla zrušena.");
+        }
+        unset($res['data']);
+        return $res;
+    }
+
+    // =====================================================================
+    //  AKCE – snapiny
+    // =====================================================================
+
+    /**
+     * @param array<string, mixed> $f
+     * @return array{ok: bool, message: string}
+     */
+    public function saveSnapin(int $snapinId, array $f): array
+    {
+        $name = trim((string)($f['name'] ?? ''));
+        if ($snapinId === 0 && $name === '') {
+            return ['ok' => false, 'message' => 'Název snapinu je povinný.'];
+        }
+        $payload = [];
+        $map = ['name' => 'name', 'file' => 'file', 'args' => 'args', 'runWith' => 'runWith', 'runWithArgs' => 'runWithArgs', 'description' => 'description'];
+        foreach ($map as $in => $out) {
+            if (isset($f[$in])) {
+                $payload[$out] = trim((string)$f[$in]);
+            }
+        }
+        if (isset($f['reboot'])) {
+            $payload['reboot'] = !empty($f['reboot']) && $f['reboot'] !== '0' ? 1 : 0;
+        }
+        if (isset($f['timeout']) && $f['timeout'] !== '') {
+            $payload['timeout'] = (int)$f['timeout'];
+        }
+        if ($snapinId === 0) {
+            $payload += ['isEnabled' => 1, 'toReplicate' => 1, 'storagegroupID' => (int)($f['storagegroupID'] ?? 1)];
+            $res = $this->act('snapin/create', 'POST', $payload, "Snapin {$name} byl vytvořen. Instalační soubor nahrajte na FOG server do /opt/fog/snapins.");
+        } else {
+            $res = $this->act("snapin/{$snapinId}/edit", 'PUT', $payload, 'Snapin byl uložen.');
+        }
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function deleteSnapin(int $snapinId): array
+    {
+        $res = $this->act("snapin/{$snapinId}/delete", 'DELETE', null, "Snapin #{$snapinId} byl smazán.");
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * Přiřadí snapin hostům (případně všem členům skupiny) a volitelně ho hned nasadí.
+     *
+     * @param array<int, int> $hostIds
+     * @return array{ok: bool, message: string}
+     */
+    public function assignSnapin(int $snapinId, array $hostIds, int $groupId = 0, bool $deployNow = false): array
+    {
+        if ($groupId > 0 && !$this->demoMode) {
+            $hostIds = array_merge($hostIds, $this->groupMemberIds($groupId));
+        }
+        $hostIds = array_values(array_unique(array_filter(array_map('intval', $hostIds))));
+        if ($hostIds === [] && !$this->demoMode) {
+            return ['ok' => false, 'message' => 'Nevybrali jste žádné hosty (nebo je skupina prázdná).'];
+        }
+        if ($this->demoMode) {
+            return ['ok' => true, 'message' => 'Snapin přiřazen' . ($deployNow ? ' a nasazen' : '') . ' (Demo režim).'];
+        }
+
+        $existing = [];
+        foreach ($this->listItems('snapinassociation') as $a) {
+            $existing[(int)($a['snapinID'] ?? 0) . ':' . (int)($a['hostID'] ?? 0)] = true;
+        }
+        $added = 0;
+        foreach ($hostIds as $hid) {
+            if (!isset($existing[$snapinId . ':' . $hid])) {
+                $this->request('snapinassociation/create', 'POST', ['hostID' => $hid, 'snapinID' => $snapinId]);
+                if (!$this->lastOk()) {
+                    return ['ok' => false, 'message' => "Přiřazení hosta #{$hid} selhalo: " . $this->lastError];
+                }
+                $added++;
+            }
+        }
+        $msg = "Snapin přiřazen {$added} novým hostům.";
+        if ($deployNow) {
+            $queued = 0;
+            foreach ($hostIds as $hid) {
+                $r = $this->hostTask($hid, self::TASK_SINGLE_SNAPIN, ['deploySnapins' => $snapinId]);
+                if ($r['ok']) {
+                    $queued++;
+                }
+            }
+            $msg .= " Nasazení zařazeno pro {$queued} hostů.";
+        }
+        return ['ok' => true, 'message' => $msg];
+    }
+
+    // =====================================================================
+    //  AKCE – tiskárny
+    // =====================================================================
+
+    /**
+     * @param array<string, mixed> $f
+     * @return array{ok: bool, message: string}
+     */
+    public function savePrinter(int $printerId, array $f): array
+    {
+        $name = trim((string)($f['name'] ?? ''));
+        if ($printerId === 0 && $name === '') {
+            return ['ok' => false, 'message' => 'Název tiskárny je povinný.'];
+        }
+        $payload = [];
+        foreach (['name', 'ip', 'port', 'model', 'file', 'configFile', 'description'] as $k) {
+            if (isset($f[$k])) {
+                $payload[$k] = trim((string)$f[$k]);
+            }
+        }
+        if (isset($f['config'])) {
+            $payload['config'] = in_array($f['config'], ['Network', 'iPrint', 'Cups', 'Local'], true) ? $f['config'] : 'Local';
+        }
+        if ($printerId === 0) {
+            $payload += ['config' => 'Local'];
+            if (($payload['port'] ?? '') === '' && ($payload['ip'] ?? '') !== '') {
+                $payload['port'] = 'IP_' . $payload['ip'];
+            }
+            $res = $this->act('printer/create', 'POST', $payload, "Tiskárna {$name} byla přidána.");
+        } else {
+            $res = $this->act("printer/{$printerId}/edit", 'PUT', $payload, 'Tiskárna byla uložena.');
+        }
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function deletePrinter(int $printerId): array
+    {
+        $res = $this->act("printer/{$printerId}/delete", 'DELETE', null, "Tiskárna #{$printerId} byla smazána.");
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @param array<int, int> $hostIds
+     * @return array{ok: bool, message: string}
+     */
+    public function assignPrinter(int $printerId, array $hostIds, int $groupId = 0, bool $isDefault = false): array
+    {
+        if ($groupId > 0 && !$this->demoMode) {
+            $hostIds = array_merge($hostIds, $this->groupMemberIds($groupId));
+        }
+        $hostIds = array_values(array_unique(array_filter(array_map('intval', $hostIds))));
+        if ($this->demoMode) {
+            return ['ok' => true, 'message' => 'Tiskárna přiřazena hostům (Demo režim).'];
+        }
+        if ($hostIds === []) {
+            return ['ok' => false, 'message' => 'Nevybrali jste žádné hosty (nebo je skupina prázdná).'];
+        }
+        $existing = [];
+        foreach ($this->listItems('printerassociation') as $a) {
+            $existing[(int)($a['printerID'] ?? 0) . ':' . (int)($a['hostID'] ?? 0)] = true;
+        }
+        $added = 0;
+        foreach ($hostIds as $hid) {
+            if (isset($existing[$printerId . ':' . $hid])) {
+                continue;
+            }
+            $this->request('printerassociation/create', 'POST', ['hostID' => $hid, 'printerID' => $printerId, 'isDefault' => $isDefault ? 1 : 0]);
+            if (!$this->lastOk()) {
+                return ['ok' => false, 'message' => "Přiřazení hosta #{$hid} selhalo: " . $this->lastError];
+            }
+            $added++;
+        }
+        return ['ok' => true, 'message' => "Tiskárna přiřazena {$added} hostům. FOG client ji nainstaluje při příštím check-inu."];
+    }
+
+    // =====================================================================
+    //  AKCE – uživatelé FOG
+    // =====================================================================
+
+    /**
+     * @param array<string, mixed> $f
+     * @return array{ok: bool, message: string}
+     */
+    public function saveUser(int $userId, array $f): array
+    {
+        $payload = [];
+        $name = trim((string)($f['name'] ?? ''));
+        if ($name !== '') {
+            if (!preg_match('/^[A-Za-z0-9._@-]{3,40}$/', $name)) {
+                return ['ok' => false, 'message' => 'Neplatné uživatelské jméno (3–40 znaků: písmena, čísla, . _ - @).'];
+            }
+            $payload['name'] = $name;
+        }
+        if (isset($f['display'])) {
+            $payload['display'] = trim((string)$f['display']);
+        }
+        if (isset($f['type']) && $f['type'] !== '') {
+            $payload['type'] = (int)$f['type'];
+        }
+        $password = (string)($f['password'] ?? '');
+        if ($password !== '') {
+            if (strlen($password) < 8) {
+                return ['ok' => false, 'message' => 'Heslo musí mít alespoň 8 znaků.'];
+            }
+            $payload['password'] = $password;
+        }
+        if ($userId === 0) {
+            if ($name === '' || $password === '') {
+                return ['ok' => false, 'message' => 'Uživatelské jméno a heslo jsou povinné.'];
+            }
+            $res = $this->act('user/create', 'POST', $payload + ['type' => 0], "Uživatel {$name} byl vytvořen.");
+        } else {
+            $res = $this->act("user/{$userId}/edit", 'PUT', $payload, $password !== '' && count($payload) === 1 ? 'Heslo bylo změněno.' : 'Uživatel byl uložen.');
+        }
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function deleteUser(int $userId): array
+    {
+        $res = $this->act("user/{$userId}/delete", 'DELETE', null, "Uživatel #{$userId} byl smazán.");
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * Záznamy historie (audit) FOG – volitelně filtrované podle uživatele.
+     *
+     * @return array<int, array{time: string, actor: string, action: string, ip: string}>
+     */
+    public function getHistory(string $user = '', int $limit = 50): array
+    {
+        if ($this->demoMode) {
+            return [
+                ['time' => '24 Oct 2026 · 14:30', 'actor' => $user ?: 'admin', 'action' => 'Signed in to FOG console', 'ip' => '10.0.0.50'],
+                ['time' => '24 Oct 2026 · 14:05', 'actor' => $user ?: 'admin', 'action' => 'Scheduled group deployment Computer Lab B', 'ip' => '10.0.0.50'],
+                ['time' => '23 Oct 2026 · 09:12', 'actor' => $user ?: 'admin', 'action' => 'Updated image Win11-Edu-24H2', 'ip' => '10.0.0.50'],
+            ];
+        }
+        $rows = [];
+        $items = $this->listItems('history', 'historys');
+        if ($items === []) {
+            $items = $this->listItems('history', 'histories');
+        }
+        usort($items, static fn(array $a, array $b): int => (int)($b['id'] ?? 0) <=> (int)($a['id'] ?? 0));
+        foreach ($items as $h) {
+            $actor = (string)($h['createdBy'] ?? '');
+            if ($user !== '' && strcasecmp($actor, $user) !== 0) {
+                continue;
+            }
+            $rows[] = [
+                'time' => self::fogDate($h['createdTime'] ?? '', '—'),
+                'actor' => $actor,
+                'action' => (string)($h['info'] ?? ''),
+                'ip' => (string)($h['ip'] ?? ''),
+            ];
+            if (count($rows) >= $limit) {
+                break;
+            }
+        }
+        return $rows;
+    }
+
+    // =====================================================================
+    //  AKCE – storage
+    // =====================================================================
+
+    /**
+     * @param array<string, mixed> $f
+     * @return array{ok: bool, message: string}
+     */
+    public function saveStorageNode(int $nodeId, array $f): array
+    {
+        $payload = [];
+        foreach (['name', 'ip', 'path', 'ftppath', 'snapinpath', 'user', 'pass', 'interface', 'description'] as $k) {
+            if (isset($f[$k]) && (string)$f[$k] !== '') {
+                $payload[$k] = trim((string)$f[$k]);
+            }
+        }
+        foreach (['storagegroupID', 'maxClients', 'bandwidth', 'isMaster', 'isEnabled'] as $k) {
+            if (isset($f[$k]) && $f[$k] !== '') {
+                $payload[$k] = (int)$f[$k];
+            }
+        }
+        if ($nodeId === 0) {
+            if (empty($payload['name']) || empty($payload['ip'])) {
+                return ['ok' => false, 'message' => 'Název a IP adresa nodu jsou povinné.'];
+            }
+            $payload += [
+                'path' => '/images', 'ftppath' => $payload['path'] ?? '/images', 'snapinpath' => '/opt/fog/snapins',
+                'storagegroupID' => 1, 'maxClients' => 10, 'isEnabled' => 1, 'isMaster' => 0, 'interface' => 'eth0',
+            ];
+            $res = $this->act('storagenode/create', 'POST', $payload, "Storage node {$payload['name']} byl přidán.");
+        } else {
+            $res = $this->act("storagenode/{$nodeId}/edit", 'PUT', $payload, 'Storage node byl uložen.');
+        }
+        unset($res['data']);
+        return $res;
+    }
+
+    /**
+     * @return array{ok: bool, message: string}
+     */
+    public function deleteStorageNode(int $nodeId): array
+    {
+        $res = $this->act("storagenode/{$nodeId}/delete", 'DELETE', null, "Storage node #{$nodeId} byl odebrán.");
+        unset($res['data']);
+        return $res;
+    }
+
+    // =====================================================================
+    //  AKCE – globální nastavení FOG
+    // =====================================================================
+
+    /**
+     * @param array<int|string, mixed> $values id => hodnota
+     * @return array{ok: bool, message: string}
+     */
+    public function saveSettings(array $values): array
+    {
+        if ($values === []) {
+            return ['ok' => true, 'message' => 'Nic ke změně.'];
+        }
+        if ($this->demoMode) {
+            return ['ok' => true, 'message' => count($values) . ' nastavení uloženo (Demo režim – na server se nic neodeslalo).'];
+        }
+        $saved = 0;
+        foreach ($values as $id => $value) {
+            $id = (int)$id;
+            if ($id <= 0) {
+                continue;
+            }
+            $this->request("setting/{$id}/edit", 'PUT', ['value' => is_bool($value) ? ($value ? '1' : '0') : (string)$value]);
+            if (!$this->lastOk()) {
+                return ['ok' => false, 'message' => "Uloženo {$saved}, chyba u nastavení #{$id}: " . $this->lastError];
+            }
+            $saved++;
+        }
+        return ['ok' => true, 'message' => "Uloženo {$saved} nastavení FOG serveru."];
     }
 
     /**
@@ -2607,83 +3808,140 @@ class FogClient
      *   recent_activity: array<int, array<string, string>>
      * }
      */
-    public function getOverviewData(): array
+    public function getOverviewData(bool $withActivity = false): array
     {
         if ($this->demoMode) {
             return $this->getDemoOverviewData();
         }
 
-        $hostsRes = $this->request('host');
-        $tasksRes = $this->request('task/active');
-        $imagesRes = $this->request('image');
-        $groupsRes = $this->request('group');
+        $hostsRaw = $this->listItems('host');
+        $connectionError = $this->lastError;
+        $tasksRaw = $this->listItems('task/active', 'tasks');
+        $imagesRaw = $this->listItems('image');
+        $groupsRaw = $this->listItems('group');
+        $assocRaw = $this->listItems('groupassociation');
+        $snapAssocRaw = $this->listItems('snapinassociation');
+        $snapinsRaw = $this->listItems('snapin');
 
-        /** @var array<int, array<string, mixed>> $hostsRaw */
-        $hostsRaw = is_array($hostsRes['hosts'] ?? null) ? $hostsRes['hosts'] : [];
-        /** @var array<int, array<string, mixed>> $tasksRaw */
-        $tasksRaw = is_array($tasksRes['tasks'] ?? null) ? $tasksRes['tasks'] : [];
-        /** @var array<int, array<string, mixed>> $imagesRaw */
-        $imagesRaw = is_array($imagesRes['images'] ?? null) ? $imagesRes['images'] : [];
-        /** @var array<int, array<string, mixed>> $groupsRaw */
-        $groupsRaw = is_array($groupsRes['groups'] ?? null) ? $groupsRes['groups'] : [];
+        $groupNames = [];
+        foreach ($groupsRaw as $g) {
+            $groupNames[(int)($g['id'] ?? 0)] = (string)($g['name'] ?? 'Group');
+        }
+        $hostGroups = [];
+        foreach ($assocRaw as $a) {
+            $gid = (int)($a['groupID'] ?? 0);
+            if (isset($groupNames[$gid])) {
+                $hostGroups[(int)($a['hostID'] ?? 0)][$gid] = $groupNames[$gid];
+            }
+        }
+        $imageNames = [];
+        $imageSizes = [];
+        foreach ($imagesRaw as $img) {
+            $imageNames[(int)($img['id'] ?? 0)] = (string)($img['name'] ?? '');
+            $imageSizes[(int)($img['id'] ?? 0)] = self::imageSizeBytes($img);
+        }
+        $snapinNames = [];
+        foreach ($snapinsRaw as $s) {
+            $snapinNames[(int)($s['id'] ?? 0)] = (string)($s['name'] ?? '');
+        }
+        $hostSnapins = [];
+        foreach ($snapAssocRaw as $a) {
+            $sid = (int)($a['snapinID'] ?? 0);
+            if (isset($snapinNames[$sid])) {
+                $hostSnapins[(int)($a['hostID'] ?? 0)][] = $snapinNames[$sid];
+            }
+        }
 
-        /** @var array<int|string, array<string, mixed>> $activeTaskMap */
+        /** @var array<int, array<string, mixed>> $activeTaskMap */
         $activeTaskMap = [];
         foreach ($tasksRaw as $t) {
-            if (isset($t['hostID']) && (is_int($t['hostID']) || is_string($t['hostID']))) {
-                $activeTaskMap[$t['hostID']] = $t;
-            }
+            $activeTaskMap[(int)($t['hostID'] ?? 0)] = $t;
         }
 
         $hosts = [];
         $activeTasksFormatted = [];
 
         foreach ($hostsRaw as $h) {
-            $hostId = $h['id'] ?? 0;
+            $hostId = (int)($h['id'] ?? 0);
             $status = 'idle';
+            $task = $activeTaskMap[$hostId] ?? null;
+            $imageId = (int)($h['imageID'] ?? 0);
+            $imageInfo = is_array($h['image'] ?? null) ? $h['image'] : [];
+            $imageName = (string)($h['imagename'] ?? ($imageInfo['name'] ?? ($imageNames[$imageId] ?? '')));
+            if ($imageName === '') {
+                $imageName = 'None';
+            }
 
-            if ((is_int($hostId) || is_string($hostId)) && isset($activeTaskMap[$hostId])) {
-                $task = $activeTaskMap[$hostId];
-                $stateId = (int)($task['stateID'] ?? 0);
-                $status = ($stateId === 3) ? 'deploying' : 'queued';
-
+            if ($task !== null) {
+                $status = self::hostStatusFromTask($task);
                 $activeTasksFormatted[] = [
+                    'id' => (int)($task['id'] ?? 0),
                     'host' => (string)($h['name'] ?? 'Unknown'),
-                    'image' => is_array($h['image'] ?? null) ? (string)($h['image']['name'] ?? 'None') : 'None',
+                    'image' => $imageName,
+                    'type' => self::taskTypeName($task),
                     'progress' => (int)($task['percent'] ?? 0),
-                    'status' => $status
+                    'status' => $status,
                 ];
             }
 
-            $imageInfo = is_array($h['image'] ?? null) ? $h['image'] : [];
-            $invInfo = is_array($h['inventory'] ?? null) ? $h['inventory'] : [];
+            $inv = is_array($h['inventory'] ?? null) ? $h['inventory'] : [];
+            $groups = $hostGroups[$hostId] ?? [];
+            $primaryGroup = $groups !== [] ? (string)reset($groups) : 'Ungrouped';
+            $manufacturer = trim((string)($inv['sysman'] ?? '') . ' ' . (string)($inv['sysproduct'] ?? ''));
+            $cpu = trim((string)($inv['cpuversion'] ?? ''));
+            if ($cpu === '') {
+                $cpu = (string)($inv['cpuman'] ?? '');
+            }
+            $storage = trim((string)($inv['hdmodel'] ?? '') . ' ' . (string)($inv['hdsize'] ?? ''));
+            $size = $imageSizes[$imageId] ?? 0.0;
+
+            $lastDeploy = self::fogDate($h['deployed'] ?? '', 'Never');
+            if ($task !== null) {
+                $lastDeploy = $status === 'deploying'
+                    ? self::taskTypeName($task) . ' in progress (' . (int)($task['percent'] ?? 0) . '%)'
+                    : self::taskTypeName($task) . ' queued';
+            }
+
+            $mac = (string)($h['primac'] ?? '');
+            if ($mac === '' && is_array($h['macs'] ?? null) && $h['macs'] !== []) {
+                $first = $h['macs'][0];
+                $mac = is_array($first) ? (string)($first['mac'] ?? '') : (string)$first;
+            }
 
             $hosts[] = [
-                'id' => (int)$hostId,
+                'id' => $hostId,
                 'name' => (string)($h['name'] ?? 'Unknown'),
-                'ip' => (string)($h['ip'] ?? 'N/A'),
-                'mac' => (string)($h['primac'] ?? '00:00:00:00:00:00'),
-                'group' => 'Computer Lab A',
-                'group_short' => 'Default',
+                'description' => (string)($h['description'] ?? ''),
+                'ip' => (string)($h['ip'] ?? '') !== '' ? (string)$h['ip'] : '—',
+                'mac' => $mac !== '' ? $mac : '—',
+                'group' => $primaryGroup,
+                'group_short' => $primaryGroup,
+                'group_ids' => array_keys($groups),
+                'groups' => array_values($groups),
                 'status' => $status,
-                'image' => (string)($imageInfo['name'] ?? 'None'),
-                'last_deploy' => (string)($h['deployed'] ?? 'Never'),
-                'size_duration' => '-',
-                'manufacturer' => (string)($invInfo['sysman'] ?? 'Unknown'),
-                'cpu' => (string)($invInfo['cpuman'] ?? 'Unknown'),
-                'ram' => (string)($invInfo['mem'] ?? 'Unknown'),
-                'storage' => (string)($invInfo['hdmodel'] ?? 'Unknown'),
-                'snapins' => []
+                'task_id' => $task !== null ? (int)($task['id'] ?? 0) : 0,
+                'image' => $imageName,
+                'image_id' => $imageId,
+                'last_deploy' => $lastDeploy,
+                'deploy_result' => $task !== null ? ($status === 'deploying' ? 'In progress' : 'Queued') : ($lastDeploy === 'Never' ? 'Never deployed' : 'Deployed'),
+                'size_duration' => $size > 0 ? self::humanBytes($size) : '—',
+                'manufacturer' => $manufacturer !== '' ? $manufacturer : 'Unknown (run inventory)',
+                'cpu' => $cpu !== '' ? $cpu : 'Unknown',
+                'ram' => self::memLabel((string)($inv['mem'] ?? '')),
+                'storage' => $storage !== '' ? $storage : 'Unknown',
+                'snapins' => $hostSnapins[$hostId] ?? [],
+                'ping' => (string)($h['pingstatus'] ?? ''),
             ];
         }
 
+        usort($hosts, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
         if (!empty($hosts)) {
             $hosts[0]['selected'] = true;
         }
 
-        return [
+        $result = [
             'counts' => [
-                'hosts' => count($hostsRaw),
+                'hosts' => count($hosts),
                 'groups' => count($groupsRaw),
                 'images' => count($imagesRaw),
                 'tasks' => count($tasksRaw),
@@ -2692,9 +3950,47 @@ class FogClient
                 'idle' => count(array_filter($hosts, static fn(array $x): bool => $x['status'] === 'idle')),
             ],
             'hosts' => $hosts,
+            'group_names' => array_values($groupNames),
             'active_tasks' => $activeTasksFormatted,
-            'recent_activity' => []
+            'recent_activity' => [],
+            'connection_error' => $connectionError,
         ];
+
+        if ($withActivity) {
+            $result['recent_activity'] = $this->recentActivity($hosts);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Poslední imaging záznamy (imaginglog) pro panel "Recent activity".
+     *
+     * @param array<int, array<string, mixed>> $hosts
+     * @return array<int, array<string, string>>
+     */
+    private function recentActivity(array $hosts, int $limit = 6): array
+    {
+        $hostNames = [];
+        foreach ($hosts as $h) {
+            $hostNames[(int)$h['id']] = (string)$h['name'];
+        }
+        $logs = $this->listItems('imaginglog');
+        usort($logs, static fn(array $a, array $b): int => (int)($b['id'] ?? 0) <=> (int)($a['id'] ?? 0));
+        $out = [];
+        foreach (array_slice($logs, 0, $limit) as $l) {
+            $type = strtolower((string)($l['type'] ?? ''));
+            $isCapture = str_contains($type, 'up') || str_contains($type, 'capture');
+            $finished = (string)($l['finish'] ?? '');
+            $ts = strtotime((string)($l['start'] ?? ''));
+            $out[] = [
+                'type' => $isCapture ? 'image' : 'success',
+                'title' => ($isCapture ? 'Image capture' : 'Deployment') . (str_starts_with($finished, '0000') || $finished === '' ? ' started' : ' completed'),
+                'desc' => ($hostNames[(int)($l['hostID'] ?? 0)] ?? ('Host #' . (int)($l['hostID'] ?? 0))) . ' · ' . (string)($l['image'] ?? ''),
+                'time' => $ts ? date('d.m. H:i', $ts) : '',
+            ];
+        }
+        return $out;
     }
 
     /**

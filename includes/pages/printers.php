@@ -43,11 +43,13 @@ if (!is_string($printersJson)) {
 }
 ?>
 <div class="fpr-page" id="printersPage">
+    <?php if ($fog->isDemoMode()): ?>
     <div class="demo-banner">
         <span class="demo-tag"><?= htmlspecialchars((string)$banner['badge'], ENT_QUOTES, 'UTF-8') ?></span>
         <span><?= htmlspecialchars((string)$banner['text'], ENT_QUOTES, 'UTF-8') ?></span>
         <span class="demo-time"><?= htmlspecialchars((string)$banner['meta'], ENT_QUOTES, 'UTF-8') ?></span>
     </div>
+    <?php endif; ?>
 
     <div class="page-header">
         <div>
@@ -243,6 +245,7 @@ if (!is_string($printersJson)) {
                     <div class="fpr-detail-actions">
                         <button type="button" class="btn btn-primary" id="btnEditPrinter">Edit printer</button>
                         <button type="button" class="btn btn-secondary" id="btnAssignPrinter">Assign to hosts</button>
+                        <button type="button" class="btn btn-secondary fx-text-danger" id="btnDeletePrinter">Delete</button>
                     </div>
                 </div>
             </div>
@@ -265,7 +268,7 @@ if (!is_string($printersJson)) {
     const printers = <?= $printersJson ?>;
     if (!Array.isArray(printers) || printers.length === 0) return;
 
-    let selectedId = printers[0].id;
+    let selectedId = printers[0] ? printers[0].id : 0;
     const tbody = document.getElementById('printersTableBody');
     const previewBody = document.getElementById('printerPreviewBody');
     const searchInput = document.getElementById('printerSearchInput');
@@ -372,19 +375,11 @@ if (!is_string($printersJson)) {
         el?.addEventListener('change', renderTable);
     });
 
-    document.getElementById('btnEditPrinter')?.addEventListener('click', () => {
-        const item = printers.find((x) => x.id === selectedId);
-        if (item) showNotice(`Editing printer definition "${item.name}".`);
-    });
-    document.getElementById('btnAssignPrinter')?.addEventListener('click', () => {
-        const item = printers.find((x) => x.id === selectedId);
-        if (item) showNotice(`Host assignment dialog ready for "${item.name}".`);
-    });
-    document.getElementById('btnAddPrinter')?.addEventListener('click', () => {
-        showNotice('Add printer definition ready for FOG API / Demo mode.');
-    });
-    document.getElementById('btnExportPrinters')?.addEventListener('click', () => {
-        showNotice('Printer definitions export prepared.');
-    });
+    const current = () => printers.find((x) => x.id === selectedId);
+    const need = (fn) => () => { const it = current(); if (it) fn(it); else window.FogUI.toast('Nejdřív vyberte tiskárnu.', 'error'); };
+    document.getElementById('btnEditPrinter')?.addEventListener('click', need((it) => window.FogActions.editPrinter(it)));
+    document.getElementById('btnAssignPrinter')?.addEventListener('click', need((it) => window.FogActions.assignPrinter(it)));
+    document.getElementById('btnDeletePrinter')?.addEventListener('click', need((it) => window.FogActions.deletePrinter(it)));
+    document.getElementById('btnAddPrinter')?.addEventListener('click', () => window.FogActions.addPrinter());
 })();
 </script>

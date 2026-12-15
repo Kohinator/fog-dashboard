@@ -6,6 +6,22 @@ $currentUser = $currentUser ?? [
     'role' => 'admin',
     'initials' => 'AD',
 ];
+
+// Notifikace ze skutečných dat (aktivní úlohy + chyba připojení)
+$notifs = [];
+if (isset($fog) && $fog instanceof FogClient) {
+    $connErr = $fog->isDemoMode() ? '' : $fog->getConnectionError();
+    if ($connErr !== '') {
+        $notifs[] = ['url' => 'index.php?page=configuration#connection', 'msg' => 'FOG API connection problem', 'meta' => 'Configuration'];
+    }
+    $activeTasksN = (int)($data['counts']['tasks'] ?? 0);
+    if ($activeTasksN > 0) {
+        $notifs[] = ['url' => 'index.php?page=tasks', 'msg' => "<strong>{$activeTasksN}</strong> active imaging task(s)", 'meta' => 'Tasks'];
+    }
+    if ($fog->isDemoMode()) {
+        $notifs[] = ['url' => 'index.php?page=configuration#connection', 'msg' => 'Demo mode is on – <strong>connect your FOG server</strong>', 'meta' => 'Configuration'];
+    }
+}
 ?>
 <header class="topbar">
     <div class="breadcrumb">
@@ -37,7 +53,7 @@ $currentUser = $currentUser ?? [
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                     <path d="M12 5.333a4 4 0 10-8 0c0 4.667-2 6-2 6h12s-2-1.333-2-6zM9.153 13.333a1.333 1.333 0 01-2.306 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                <span class="notif-badge" id="topbarNotifBadge">3</span>
+                <span class="notif-badge" id="topbarNotifBadge" <?= $notifs === [] ? 'hidden' : '' ?>><?= count($notifs) ?></span>
             </button>
 
             <div class="topbar-notif-menu" id="topbarNotifMenu" role="region" aria-label="Notifications">
@@ -46,27 +62,18 @@ $currentUser = $currentUser ?? [
                     <button type="button" class="topbar-notif-clear" id="btnMarkAllRead">Mark all read</button>
                 </div>
                 <div class="topbar-notif-list" id="topbarNotifList">
-                    <a href="index.php?page=tasks" class="topbar-notif-item is-unread">
-                        <span class="topbar-notif-dot"></span>
-                        <div class="topbar-notif-content">
-                            <div class="topbar-notif-msg">Multicast task queued for <strong>Computer Lab A</strong></div>
-                            <div class="topbar-notif-meta fg-mono">2m ago · Tasks</div>
-                        </div>
-                    </a>
-                    <a href="index.php?page=storage" class="topbar-notif-item is-unread">
-                        <span class="topbar-notif-dot"></span>
-                        <div class="topbar-notif-content">
-                            <div class="topbar-notif-msg">Replication queued on <strong>fog-edge</strong></div>
-                            <div class="topbar-notif-meta fg-mono">14m ago · Storage</div>
-                        </div>
-                    </a>
-                    <a href="index.php?page=reports" class="topbar-notif-item is-unread">
-                        <span class="topbar-notif-dot"></span>
-                        <div class="topbar-notif-content">
-                            <div class="topbar-notif-msg">Image capture finished: <strong>Win11-Edu-24H2</strong></div>
-                            <div class="topbar-notif-meta fg-mono">1h ago · Reports</div>
-                        </div>
-                    </a>
+                    <?php if ($notifs === []): ?>
+                        <div class="topbar-notif-item"><div class="topbar-notif-content"><div class="topbar-notif-msg">No new notifications.</div></div></div>
+                    <?php endif; ?>
+                    <?php foreach ($notifs as $n): ?>
+                        <a href="<?= htmlspecialchars($n['url'], ENT_QUOTES, 'UTF-8') ?>" class="topbar-notif-item is-unread">
+                            <span class="topbar-notif-dot"></span>
+                            <div class="topbar-notif-content">
+                                <div class="topbar-notif-msg"><?= $n['msg'] ?></div>
+                                <div class="topbar-notif-meta fg-mono"><?= htmlspecialchars($n['meta'], ENT_QUOTES, 'UTF-8') ?></div>
+                            </div>
+                        </a>
+                    <?php endforeach; ?>
                 </div>
             </div>
         </div>
@@ -90,10 +97,6 @@ $currentUser = $currentUser ?? [
                 <?php if ($isLoggedIn): ?>
                     <a href="index.php?page=<?= urlencode($page) ?>&amp;action=logout" class="topbar-menu-item is-danger" role="menuitem">
                         Sign out
-                    </a>
-                <?php else: ?>
-                    <a href="index.php?page=<?= urlencode($page) ?>&amp;action=login" class="topbar-menu-item is-primary" role="menuitem">
-                        Sign back in
                     </a>
                 <?php endif; ?>
             </div>
@@ -171,18 +174,22 @@ $currentUser = $currentUser ?? [
     const searchResults = document.getElementById('topbarSearchResults');
     const searchItems = [
         { title: 'Overview', meta: 'Workspace · Dashboard', url: 'index.php?page=overview' },
-        { title: 'Hosts', meta: 'LAB-A-013, LAB-A-012, LAB-B-004', url: 'index.php?page=hosts' },
-        { title: 'Groups', meta: 'Computer Lab A, Computer Lab B, Staff', url: 'index.php?page=groups' },
-        { title: 'Images', meta: 'Win11-Edu-24H2, Ubuntu-24.04-LTS', url: 'index.php?page=images' },
+        { title: 'Hosts', meta: 'Registered computers', url: 'index.php?page=hosts' },
+        { title: 'Groups', meta: 'Host groups', url: 'index.php?page=groups' },
+        { title: 'Images', meta: 'Imaging catalog', url: 'index.php?page=images' },
         { title: 'Tasks', meta: 'Active deployments & multicast queue', url: 'index.php?page=tasks' },
-        { title: 'Storage', meta: 'fog-primary, fog-replica, fog-edge', url: 'index.php?page=storage' },
-        { title: 'Snapins', meta: 'Chrome-Enterprise, Office365-Edu, AV-Suite', url: 'index.php?page=snapins' },
-        { title: 'Printers', meta: 'LAB-A-PRN-01, STAFF-PRN-01', url: 'index.php?page=printers' },
+        { title: 'Storage', meta: 'Storage nodes', url: 'index.php?page=storage' },
+        { title: 'Snapins', meta: 'Software packages', url: 'index.php?page=snapins' },
+        { title: 'Printers', meta: 'Printer definitions', url: 'index.php?page=printers' },
         { title: 'Users', meta: 'Administrator, Technicians, Roles', url: 'index.php?page=users' },
         { title: 'Reports', meta: 'Deployment history & CSV exports', url: 'index.php?page=reports' },
         { title: 'FOG configuration', meta: 'PXE, Kernel, Server identity', url: 'index.php?page=configuration' },
         { title: 'Documentation', meta: 'Workflows & guides', url: 'index.php?page=documentation' }
     ];
+
+    let dynamicItems = null;
+    let loadingDynamic = false;
+    const escT = function(v) { return String(v).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
 
     function closeSearchResults() {
         if (!searchResults) return;
@@ -199,6 +206,24 @@ $currentUser = $currentUser ?? [
         const matches = searchItems.filter(function(item) {
             return item.title.toLowerCase().includes(q) || item.meta.toLowerCase().includes(q);
         });
+        // Skutečné objekty z FOG (hosté, image, skupiny, snapiny)
+        if (dynamicItems) {
+            dynamicItems.forEach(function(item) {
+                if (matches.length < 12 && item.title.toLowerCase().includes(q)) matches.push(item);
+            });
+        } else if (window.FogUI && !loadingDynamic) {
+            loadingDynamic = true;
+            window.FogUI.lists().then(function(l) {
+                const enc = encodeURIComponent;
+                dynamicItems = []
+                    .concat((l.hosts || []).map(function(x) { return { title: x.name, meta: 'Host', url: 'index.php?page=hosts&host_id=' + x.id }; }))
+                    .concat((l.groups || []).map(function(x) { return { title: x.name, meta: 'Group', url: 'index.php?page=hosts&group=' + enc(x.name) }; }))
+                    .concat((l.images || []).map(function(x) { return { title: x.name, meta: 'Image', url: 'index.php?page=images' }; }))
+                    .concat((l.snapins || []).map(function(x) { return { title: x.name, meta: 'Snapin', url: 'index.php?page=snapins' }; }))
+                    .concat((l.printers || []).map(function(x) { return { title: x.name, meta: 'Printer', url: 'index.php?page=printers' }; }));
+                renderSearchResults();
+            });
+        }
 
         if (matches.length === 0) {
             searchResults.innerHTML = '<div class="topbar-search-empty">No matching pages or items for "' +
@@ -206,8 +231,8 @@ $currentUser = $currentUser ?? [
         } else {
             searchResults.innerHTML = matches.map(function(m) {
                 return '<a href="' + m.url + '" class="topbar-search-item">' +
-                    '<span class="topbar-search-title">' + m.title + '</span>' +
-                    '<span class="topbar-search-meta fg-mono">' + m.meta + '</span>' +
+                    '<span class="topbar-search-title">' + escT(m.title) + '</span>' +
+                    '<span class="topbar-search-meta fg-mono">' + escT(m.meta) + '</span>' +
                     '</a>';
             }).join('');
         }

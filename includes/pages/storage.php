@@ -4,6 +4,7 @@ declare(strict_types=1);
 /** @var array<string, mixed> $data */
 $data = $data ?? [];
 
+$showBanner = $fog->isDemoMode();
 $banner = is_array($data['demo_banner'] ?? null) ? $data['demo_banner'] : [
     'badge' => 'DEMO DATA',
     'text' => 'Illustrative environment. No live server is connected.',
@@ -39,11 +40,13 @@ $snapinsPct = min(100.0, max(0.0, ((float)($disk['snapins_gb'] ?? 0) / $totalGb)
 $otherPct = min(100.0, max(0.0, ((float)($disk['other_gb'] ?? 0) / $totalGb) * 100));
 ?>
 <div class="fs-page">
+    <?php if ($showBanner): ?>
     <div class="demo-banner">
         <span class="demo-tag"><?= htmlspecialchars((string)$banner['badge'], ENT_QUOTES, 'UTF-8') ?></span>
         <span><?= htmlspecialchars((string)$banner['text'], ENT_QUOTES, 'UTF-8') ?></span>
         <span class="demo-time"><?= htmlspecialchars((string)$banner['meta'], ENT_QUOTES, 'UTF-8') ?></span>
     </div>
+    <?php endif; ?>
 
     <div class="page-header">
         <div>
@@ -51,11 +54,12 @@ $otherPct = min(100.0, max(0.0, ((float)($disk['other_gb'] ?? 0) / $totalGb) * 1
             <p class="page-subtitle">Storage nodes, image replication and capacity across your FOG environment.</p>
         </div>
         <div class="header-buttons">
-            <button type="button" class="btn btn-secondary" onclick="alert('Storage settings (Demo / FOG API).')">
+            <?php $masterNode = null; foreach ($nodes as $nd) { if (!empty($nd['is_master']) || ($nd['role'] ?? '') === 'Master node') { $masterNode = $nd; break; } } $masterNode = $masterNode ?? ($nodes[0] ?? ['id' => 0]); ?>
+            <button type="button" class="btn btn-secondary" data-fog-action="editStorageNode" data-fog-item="<?= htmlspecialchars((string)json_encode($masterNode), ENT_QUOTES, 'UTF-8') ?>">
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 10a2 2 0 100-4 2 2 0 000 4z" stroke="currentColor" stroke-width="1.5"/><path d="M13.3 9.7l.9.7-.9 1.6-1.1-.4a5.2 5.2 0 01-1 .6l-.2 1.1H9l-.2-1.1a5.2 5.2 0 01-1-.6l-1.1.4-.9-1.6.9-.7a5.3 5.3 0 010-1.4l-.9-.7.9-1.6 1.1.4a5.2 5.2 0 011-.6L9 3.8h1.8l.2 1.1a5.2 5.2 0 011 .6l1.1-.4.9 1.6-.9.7a5.3 5.3 0 010 1.4z" stroke="currentColor" stroke-width="1.4"/></svg>
                 <span>Storage settings</span>
             </button>
-            <button type="button" class="btn btn-primary" onclick="alert('Add storage node modal/action.')">
+            <button type="button" class="btn btn-primary" data-fog-action="addStorageNode">
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 2.917v8.166M2.917 7h8.166" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
                 <span>Add storage node</span>
             </button>
@@ -138,7 +142,7 @@ $otherPct = min(100.0, max(0.0, ((float)($disk['other_gb'] ?? 0) / $totalGb) * 1
                     <span class="fs-health <?= $healthTone === 'warn' ? 'is-warn' : 'is-ok' ?>">
                         <?= htmlspecialchars((string)($node['health_label'] ?? 'Up to date'), ENT_QUOTES, 'UTF-8') ?>
                     </span>
-                    <a href="?page=configuration" class="fs-manage-link">Manage node ↗</a>
+                    <span class="fx-btn-row" style="margin:0"><a href="#" class="fs-manage-link" data-fog-action="editStorageNode" data-fog-item="<?= htmlspecialchars((string)json_encode($node), ENT_QUOTES, 'UTF-8') ?>">Manage node ↗</a><?php if (empty($node['is_master']) && ($node['role'] ?? '') !== 'Master node'): ?> <a href="#" class="fs-manage-link fx-text-danger" data-fog-action="deleteStorageNode" data-fog-item="<?= htmlspecialchars((string)json_encode($node), ENT_QUOTES, 'UTF-8') ?>">Remove</a><?php endif; ?></span>
                 </div>
             </div>
         <?php endforeach; ?>

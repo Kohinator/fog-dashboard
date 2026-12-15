@@ -4,29 +4,6 @@ declare(strict_types=1);
 /** @var FogClient $fog */
 /** @var array<string, mixed> $data */
 
-$flashMessage = null;
-$flashType = 'success';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['fi_action'])) {
-    $action = (string)$_POST['fi_action'];
-    if ($action === 'create_image') {
-        $res = $fog->createImage(
-            (string)($_POST['image_name'] ?? ''),
-            (int)($_POST['os_id'] ?? 9),
-            (int)($_POST['image_type_id'] ?? 1),
-            (string)($_POST['description'] ?? '')
-        );
-        $flashMessage = $res['message'];
-        $flashType = $res['ok'] ? 'success' : 'error';
-    } elseif ($action === 'trigger_task') {
-        $imgId = (int)($_POST['image_id'] ?? 0);
-        $taskKind = (string)($_POST['task_kind'] ?? 'deploy');
-        $res = $fog->triggerImageTask($imgId, $taskKind);
-        $flashMessage = $res['message'];
-        $flashType = $res['ok'] ? 'success' : 'error';
-    }
-}
-
 $summary = is_array($data['summary'] ?? null) ? $data['summary'] : [];
 /** @var array<int, array<string, mixed>> $images */
 $images = is_array($data['images'] ?? null) ? $data['images'] : [];
@@ -58,12 +35,7 @@ $selectedImage = $images[0] ?? [
     </div>
     <?php endif; ?>
 
-    <?php if ($flashMessage !== null): ?>
-    <div class="fi-flash fi-flash--<?= $flashType ?>" id="fiFlashBanner">
-        <span><?= htmlspecialchars($flashMessage, ENT_QUOTES, 'UTF-8') ?></span>
-        <button type="button" class="fi-flash-close" onclick="document.getElementById('fiFlashBanner').remove()">✕</button>
-    </div>
-    <?php endif; ?>
+    
 
     <!-- Header -->
     <div class="fi-header">
@@ -76,7 +48,7 @@ $selectedImage = $images[0] ?? [
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 Export catalog
             </button>
-            <button type="button" class="fi-btn fi-btn-primary" id="fiOpenCreateModal">
+            <button type="button" class="fi-btn fi-btn-primary" data-fog-action="createImage">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                 Create image
             </button>
@@ -118,6 +90,7 @@ $selectedImage = $images[0] ?? [
                 <option value="all">All operating systems</option>
                 <option value="windows">Windows</option>
                 <option value="linux">Linux / Ubuntu</option>
+                <option value="other">Other</option>
             </select>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#202B33" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
         </div>
@@ -160,6 +133,7 @@ $selectedImage = $images[0] ?? [
                     </tr>
                 </thead>
                 <tbody>
+                    <?php if ($images === []): ?><tr><td colspan="7" class="fx-muted" style="text-align:center;padding:20px;">No images defined. Click <strong>Create image</strong>.</td></tr><?php endif; ?>
                     <?php foreach ($images as $idx => $img): ?>
                     <tr class="fi-row <?= $idx === 0 ? 'is-selected' : '' ?>"
                         data-image="<?= htmlspecialchars((string)json_encode($img), ENT_QUOTES, 'UTF-8') ?>">
@@ -182,12 +156,8 @@ $selectedImage = $images[0] ?? [
             </table>
         </div>
         <div class="fi-table-footer">
-            <span id="fiTableCount">Showing 1–<?= count($images) ?> of <?= (int)($summary['total_images'] ?? count($images)) ?> images · 10 per page</span>
-            <div class="fi-pagination">
-                <span class="fi-page-disabled">‹ Previous</span>
-                <strong style="color: #202B33;">1</strong>
-                <span>Next ›</span>
-            </div>
+            <span id="fiTableCount">Showing <?= count($images) ?> of <?= (int)($summary['total_images'] ?? count($images)) ?> images</span>
+            
         </div>
     </div>
 
@@ -196,7 +166,7 @@ $selectedImage = $images[0] ?? [
         <div class="fi-card">
             <div class="fi-card-header">
                 <span class="fi-card-title" id="fiDetailTitle"><?= htmlspecialchars((string)$selectedImage['name'], ENT_QUOTES, 'UTF-8') ?></span>
-                <a href="?page=images&edit=<?= (int)$selectedImage['id'] ?>" class="fi-card-link" id="fiEditLink">Edit image ↗</a>
+                <a href="#" class="fi-card-link" id="fiEditLink" data-fog-action="editImage" data-fog-from="fogSelectedImage">Edit image ↗</a>
             </div>
             <div class="fi-detail-body">
                 <div class="fi-meta-cols">
@@ -231,24 +201,15 @@ $selectedImage = $images[0] ?? [
                 </div>
 
                 <div class="fi-detail-actions">
-                    <form method="POST" style="display:inline;">
-                        <input type="hidden" name="fi_action" value="trigger_task">
-                        <input type="hidden" name="task_kind" value="deploy">
-                        <input type="hidden" name="image_id" id="fiDeployImageId" value="<?= (int)$selectedImage['id'] ?>">
-                        <button type="submit" class="fi-btn fi-btn-primary">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                            Deploy image
-                        </button>
-                    </form>
-                    <form method="POST" style="display:inline;">
-                        <input type="hidden" name="fi_action" value="trigger_task">
-                        <input type="hidden" name="task_kind" value="capture">
-                        <input type="hidden" name="image_id" id="fiCaptureImageId" value="<?= (int)$selectedImage['id'] ?>">
-                        <button type="submit" class="fi-btn fi-btn-secondary">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
-                            Schedule capture
-                        </button>
-                    </form>
+                    <button type="button" class="fi-btn fi-btn-primary" data-fog-action="deployImage" data-fog-from="fogSelectedImage">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                        Deploy image
+                    </button>
+                    <button type="button" class="fi-btn fi-btn-secondary" data-fog-action="captureImage" data-fog-from="fogSelectedImage">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+                        Schedule capture
+                    </button>
+                    <button type="button" class="fi-btn fi-btn-secondary fx-text-danger" data-fog-action="deleteImage" data-fog-from="fogSelectedImage">Delete</button>
                     <span class="fi-badge <?= !empty($selectedImage['verified']) ? 'fi-badge--ready' : 'fi-badge--archived' ?>" id="fiDetailVerified">
                         <span class="fi-badge-dot"></span><?= !empty($selectedImage['verified']) ? 'Capture verified' : 'Archived snapshot' ?>
                     </span>
@@ -282,50 +243,9 @@ $selectedImage = $images[0] ?? [
 
     <!-- Bottom Page Footer -->
     <footer class="fi-footer fi-mono">
-        <span>fog-primary · <?= htmlspecialchars(defined('FOG_URL') ? (string)parse_url(FOG_URL, PHP_URL_HOST) : '10.0.0.1', ENT_QUOTES, 'UTF-8') ?> · v1.5.10</span>
-        <span><?= $fog->isDemoMode() ? 'ILLUSTRATIVE SNAPSHOT · NOT CONNECTED' : 'CONNECTED TO FOG API' ?></span>
+        <?php $sm = $fog->serverMeta(); ?><span><?= htmlspecialchars($sm['node'] . ' · ' . $sm['ip'] . ' · ' . $sm['version'], ENT_QUOTES, 'UTF-8') ?></span>
+        <span><?= htmlspecialchars($sm['label'], ENT_QUOTES, 'UTF-8') ?></span>
     </footer>
-</div>
-
-<!-- Create Image Modal -->
-<div class="fi-modal-backdrop" id="fiCreateModal">
-    <div class="fi-modal">
-        <div class="fi-modal-head">
-            <h2 class="fi-modal-title">Create image definition</h2>
-            <button type="button" class="fi-modal-close" id="fiCloseCreateModal">✕</button>
-        </div>
-        <form method="POST" class="fi-modal-form">
-            <input type="hidden" name="fi_action" value="create_image">
-            <div class="fi-field">
-                <label for="fiImageName">Image name</label>
-                <input type="text" id="fiImageName" name="image_name" placeholder="e.g. Win11-Lab-25H1" required>
-            </div>
-            <div class="fi-field">
-                <label for="fiOsId">Operating system</label>
-                <select id="fiOsId" name="os_id">
-                    <option value="9">Windows 10 / 11 · x64</option>
-                    <option value="50">Linux / Ubuntu · x64</option>
-                    <option value="8">Apple Mac OS</option>
-                </select>
-            </div>
-            <div class="fi-field">
-                <label for="fiTypeId">Image type</label>
-                <select id="fiTypeId" name="image_type_id">
-                    <option value="1">Single disk · resizable</option>
-                    <option value="2">Multiple partitions · single disk</option>
-                    <option value="3">Multiple partitions · all disks</option>
-                </select>
-            </div>
-            <div class="fi-field">
-                <label for="fiImageDesc">Description (optional)</label>
-                <textarea id="fiImageDesc" name="description" rows="2" placeholder="Golden image notes..."></textarea>
-            </div>
-            <div class="fi-modal-footer">
-                <button type="button" class="fi-btn fi-btn-secondary" id="fiCancelCreateModal">Cancel</button>
-                <button type="submit" class="fi-btn fi-btn-primary">Create image</button>
-            </div>
-        </form>
-    </div>
 </div>
 
 <script>
@@ -337,11 +257,15 @@ $selectedImage = $images[0] ?? [
     const storageFilter = document.getElementById('fiStorageFilter');
     const countLabel = document.getElementById('fiTableCount');
 
+    let currentImage = rows[0] ? JSON.parse(rows[0].dataset.image || '{}') : {};
+    window.fogSelectedImage = () => currentImage;
+
     function selectRow(row) {
         rows.forEach(r => r.classList.remove('is-selected'));
         row.classList.add('is-selected');
 
         const d = JSON.parse(row.dataset.image || '{}');
+        currentImage = d;
         document.getElementById('fiDetailTitle').textContent = d.name || '';
         document.getElementById('fiDetailPath').textContent = d.path || '';
         document.getElementById('fiDetailStorage').textContent = d.storage_group || '';
@@ -350,9 +274,6 @@ $selectedImage = $images[0] ?? [
         document.getElementById('fiDetailUncompressed').textContent = d.uncompressed || '';
         document.getElementById('fiDetailAssigned').textContent = d.assigned || '';
         document.getElementById('fiDetailFootnote').textContent = d.full_capture || '';
-        document.getElementById('fiDeployImageId').value = d.id || 0;
-        document.getElementById('fiCaptureImageId').value = d.id || 0;
-        document.getElementById('fiEditLink').href = '?page=images&edit=' + (d.id || 0);
 
         const badge = document.getElementById('fiDetailVerified');
         if (d.verified) {
@@ -387,7 +308,7 @@ $selectedImage = $images[0] ?? [
                 row.style.display = 'none';
             }
         });
-        countLabel.textContent = `Showing ${visible} matching images · 10 per page`;
+        countLabel.textContent = `Showing ${visible} of ${rows.length} images`;
     }
 
     [searchInput, osFilter, stateFilter, storageFilter].forEach(el => {
@@ -413,11 +334,5 @@ $selectedImage = $images[0] ?? [
         a.remove();
     });
 
-    // Modal
-    const modal = document.getElementById('fiCreateModal');
-    document.getElementById('fiOpenCreateModal').addEventListener('click', () => modal.classList.add('is-open'));
-    document.getElementById('fiCloseCreateModal').addEventListener('click', () => modal.classList.remove('is-open'));
-    document.getElementById('fiCancelCreateModal').addEventListener('click', () => modal.classList.remove('is-open'));
-    modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('is-open'); });
 })();
 </script>

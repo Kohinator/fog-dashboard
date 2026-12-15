@@ -37,11 +37,13 @@ if (!is_string($snapinsJson)) {
 }
 ?>
 <div class="fsn-page" id="snapinsPage">
+    <?php if ($fog->isDemoMode()): ?>
     <div class="demo-banner">
         <span class="demo-tag"><?= htmlspecialchars((string)$banner['badge'], ENT_QUOTES, 'UTF-8') ?></span>
         <span><?= htmlspecialchars((string)$banner['text'], ENT_QUOTES, 'UTF-8') ?></span>
         <span class="demo-time"><?= htmlspecialchars((string)$banner['meta'], ENT_QUOTES, 'UTF-8') ?></span>
     </div>
+    <?php endif; ?>
 
     <div class="page-header">
         <div>
@@ -51,7 +53,7 @@ if (!is_string($snapinsJson)) {
         <div class="header-buttons">
             <button type="button" class="btn btn-secondary" id="btnImportSnapin">
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 9.917V2.333m0 7.584L4.667 7.583M7 9.917l2.333-2.334M2.333 11.667h9.334" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                <span>Import package</span>
+                <span>Export list</span>
             </button>
             <button type="button" class="btn btn-primary" id="btnCreateSnapin">
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 2.917v8.166M2.917 7h8.166" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -214,7 +216,9 @@ if (!is_string($snapinsJson)) {
 
                 <div class="fi-detail-actions">
                     <button type="button" class="btn btn-primary" id="btnDeploySnapin">▶ Deploy snapin</button>
+                    <button type="button" class="btn btn-secondary" id="btnAssignSnapin">Assign to hosts</button>
                     <button type="button" class="btn btn-secondary" id="btnReplaceInstaller">Replace installer</button>
+                    <button type="button" class="btn btn-secondary fx-text-danger" id="btnDeleteSnapin">Delete</button>
                 </div>
             </div>
         </div>
@@ -265,7 +269,7 @@ if (!is_string($snapinsJson)) {
     const snapins = <?= $snapinsJson ?>;
     if (!Array.isArray(snapins) || snapins.length === 0) return;
 
-    let selectedId = snapins[0].id;
+    let selectedId = snapins[0] ? snapins[0].id : 0;
     const tbody = document.getElementById('snapinsTableBody');
     const searchInput = document.getElementById('snapinSearchInput');
     const typeFilter = document.getElementById('snapinTypeFilter');
@@ -379,23 +383,14 @@ if (!is_string($snapinsJson)) {
         el?.addEventListener('change', renderTable);
     });
 
-    document.getElementById('btnDeploySnapin')?.addEventListener('click', () => {
-        const item = snapins.find((x) => x.id === selectedId);
-        if (item) showNotice(`Snapin "${item.name}" queued for deployment.`);
-    });
-    document.getElementById('btnReplaceInstaller')?.addEventListener('click', () => {
-        const item = snapins.find((x) => x.id === selectedId);
-        if (item) showNotice(`Installer replacement ready for "${item.name}".`);
-    });
-    document.getElementById('btnEditSnapin')?.addEventListener('click', () => {
-        const item = snapins.find((x) => x.id === selectedId);
-        if (item) showNotice(`Editing package "${item.name}".`);
-    });
-    document.getElementById('btnCreateSnapin')?.addEventListener('click', () => {
-        showNotice('Create snapin dialog ready for FOG API / Demo mode.');
-    });
-    document.getElementById('btnImportSnapin')?.addEventListener('click', () => {
-        showNotice('Package import ready.');
-    });
+    const current = () => snapins.find((x) => x.id === selectedId);
+    const need = (fn) => () => { const it = current(); if (it) fn(it); else window.FogUI.toast('Nejdřív vyberte snapin.', 'error'); };
+    document.getElementById('btnDeploySnapin')?.addEventListener('click', need((it) => window.FogActions.assignSnapin(it, true)));
+    document.getElementById('btnReplaceInstaller')?.addEventListener('click', need((it) => window.FogActions.editSnapin(it)));
+    document.getElementById('btnEditSnapin')?.addEventListener('click', need((it) => window.FogActions.editSnapin(it)));
+    document.getElementById('btnAssignSnapin')?.addEventListener('click', need((it) => window.FogActions.assignSnapin(it, false)));
+    document.getElementById('btnDeleteSnapin')?.addEventListener('click', need((it) => window.FogActions.deleteSnapin(it)));
+    document.getElementById('btnCreateSnapin')?.addEventListener('click', () => window.FogActions.createSnapin());
+    document.getElementById('btnImportSnapin')?.addEventListener('click', () => window.FogUI.exportTableToCsv('.fi-table', 'fog-snapins-' + new Date().toISOString().slice(0, 10) + '.csv'));
 })();
 </script>

@@ -39,11 +39,13 @@ if (!is_string($usersJson)) {
 }
 ?>
 <div class="fu-page" id="usersPage">
+    <?php if ($fog->isDemoMode()): ?>
     <div class="demo-banner">
         <span class="demo-tag"><?= htmlspecialchars((string)$banner['badge'], ENT_QUOTES, 'UTF-8') ?></span>
         <span><?= htmlspecialchars((string)$banner['text'], ENT_QUOTES, 'UTF-8') ?></span>
         <span class="demo-time"><?= htmlspecialchars((string)$banner['meta'], ENT_QUOTES, 'UTF-8') ?></span>
     </div>
+    <?php endif; ?>
 
     <div class="page-header">
         <div>
@@ -214,6 +216,7 @@ if (!is_string($usersJson)) {
                 <div class="fu-detail-actions">
                     <button type="button" class="btn btn-secondary" id="btnResetPassword">Reset password</button>
                     <button type="button" class="btn btn-secondary" id="btnViewAuditLog">View audit log</button>
+                    <button type="button" class="btn btn-secondary fx-text-danger" id="btnDeleteUser">Delete</button>
                 </div>
 
                 <div class="fu-detail-foot" id="userDetailFoot">The current administrator account cannot disable itself.</div>
@@ -232,7 +235,7 @@ if (!is_string($usersJson)) {
     const users = <?= $usersJson ?>;
     if (!Array.isArray(users) || users.length === 0) return;
 
-    let selectedId = users[0].id;
+    let selectedId = users[0] ? users[0].id : 0;
     const tbody = document.getElementById('usersTableBody');
     const searchInput = document.getElementById('userSearchInput');
     const roleFilter = document.getElementById('userRoleFilter');
@@ -327,23 +330,12 @@ if (!is_string($usersJson)) {
         el?.addEventListener('change', renderTable);
     });
 
-    document.getElementById('btnResetPassword')?.addEventListener('click', () => {
-        const u = users.find((x) => x.id === selectedId);
-        if (u) showNotice(`Password reset workflow triggered for "${u.username}".`);
-    });
-    document.getElementById('btnViewAuditLog')?.addEventListener('click', () => {
-        const u = users.find((x) => x.id === selectedId);
-        if (u) showNotice(`Audit log entries shown for "${u.username}".`);
-    });
-    document.getElementById('btnEditUser')?.addEventListener('click', () => {
-        const u = users.find((x) => x.id === selectedId);
-        if (u) showNotice(`Editing console user "${u.username}".`);
-    });
-    document.getElementById('btnCreateUser')?.addEventListener('click', () => {
-        showNotice('Create console account dialog ready.');
-    });
-    document.getElementById('btnExportUsers')?.addEventListener('click', () => {
-        showNotice('Users list export prepared.');
-    });
+    const current = () => users.find((x) => x.id === selectedId);
+    const need = (fn) => () => { const it = current(); if (it) fn(it); else window.FogUI.toast('Nejdřív vyberte uživatele.', 'error'); };
+    document.getElementById('btnResetPassword')?.addEventListener('click', need((it) => window.FogActions.resetPassword(it)));
+    document.getElementById('btnViewAuditLog')?.addEventListener('click', need((it) => window.FogActions.userAudit(it)));
+    document.getElementById('btnEditUser')?.addEventListener('click', need((it) => window.FogActions.editUser(it)));
+    document.getElementById('btnDeleteUser')?.addEventListener('click', need((it) => window.FogActions.deleteUser(it)));
+    document.getElementById('btnCreateUser')?.addEventListener('click', () => window.FogActions.createUser());
 })();
 </script>

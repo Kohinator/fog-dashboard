@@ -1,7 +1,7 @@
 <?php
 // includes/pages/tasks.php
 
-$tasksData = $fog->getTasksData();
+$tasksData = (isset($data['queue']) && is_array($data)) ? $data : $fog->getTasksData();
 
 $stats          = $tasksData['stats'] ?? [];
 $queue          = $tasksData['queue'] ?? [];
@@ -47,7 +47,7 @@ $isDemo      = method_exists($fog, 'isDemoMode') ? $fog->isDemoMode() : (defined
                 </svg>
                 <span>Export history</span>
             </button>
-            <button type="button" class="btn-primary-teal" id="openCreateTaskBtn">
+            <button type="button" class="btn-primary-teal" data-fog-action="createTask">
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                     <path d="M7 1.4V12.6M1.4 7H12.6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/>
                 </svg>
@@ -127,11 +127,11 @@ $isDemo      = method_exists($fog, 'isDemoMode') ? $fog->isDemoMode() : (defined
                                     <?php else: ?>
                                         <span class="status-pill status-pill-deploying">
                                             <span class="status-dot status-dot-deploying"></span>
-                                            <span>Deploying</span>
+                                            <span>In progress</span>
                                         </span>
                                     <?php endif; ?>
 
-                                    <button type="button" class="queue-cancel-btn" data-cancel-task="<?= $taskId ?>" data-host-name="<?= $host ?>">Cancel</button>
+                                    <button type="button" class="queue-cancel-btn" data-fog-action="cancelTask" data-fog-item="<?= htmlspecialchars((string)json_encode(['id' => (int)($job['id'] ?? 0), 'host' => (string)($job['host'] ?? '')]), ENT_QUOTES, 'UTF-8') ?>">Cancel</button>
                                 </div>
 
                                 <div class="queue-item-bottom">
@@ -228,11 +228,18 @@ $isDemo      = method_exists($fog, 'isDemoMode') ? $fog->isDemoMode() : (defined
                 </div>
             </div>
 
+            <?php if ($isDemo): ?>
             <!-- Illustrative progress callout -->
             <div class="illustrative-callout">
                 <div class="illustrative-callout-title">Illustrative progress</div>
                 <p class="illustrative-callout-text">Task percentages are frozen demo values, not live telemetry.</p>
             </div>
+            <?php else: ?>
+            <div class="illustrative-callout">
+                <div class="illustrative-callout-title">Live progress</div>
+                <p class="illustrative-callout-text" id="tasksRefreshNote">This page refreshes automatically while tasks are active.</p>
+            </div>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -256,6 +263,7 @@ $isDemo      = method_exists($fog, 'isDemoMode') ? $fog->isDemoMode() : (defined
                     </tr>
                 </thead>
                 <tbody>
+                    <?php if (empty($completions)): ?><tr><td colspan="6" style="text-align:center;color:#6D7A83;padding:16px;">No finished tasks yet.</td></tr><?php endif; ?>
                     <?php foreach ($completions as $row): ?>
                         <?php $isSuccess = strtolower($row['result'] ?? 'success') === 'success'; ?>
                         <tr>
@@ -291,211 +299,22 @@ $isDemo      = method_exists($fog, 'isDemoMode') ? $fog->isDemoMode() : (defined
     </div>
 </div>
 
-<!-- Create Task Modal -->
-<div class="tasks-modal-backdrop" id="createTaskModal" hidden>
-    <div class="tasks-modal" role="dialog" aria-modal="true" aria-labelledby="createTaskModalTitle">
-        <div class="tasks-modal-header">
-            <h3 id="createTaskModalTitle">Create imaging task</h3>
-            <button type="button" class="tasks-modal-close" id="closeCreateTaskModal" aria-label="Close modal">✕</button>
-        </div>
-        <form id="createTaskForm" class="tasks-modal-form">
-            <div class="form-field">
-                <label for="newTaskHost">Target Host</label>
-                <input type="text" id="newTaskHost" name="host" placeholder="e.g. LAB-B-007" required>
-            </div>
-            <div class="form-field">
-                <label for="newTaskGroup">Group / Lab</label>
-                <input type="text" id="newTaskGroup" name="group" value="Computer Lab B" required>
-            </div>
-            <div class="form-field">
-                <label for="newTaskImage">Image</label>
-                <select id="newTaskImage" name="image">
-                    <option value="Win11-Edu-24H2">Win11-Edu-24H2</option>
-                    <option value="Ubuntu-24.04-LTS">Ubuntu-24.04-LTS</option>
-                    <option value="Win11-Lab-Base">Win11-Lab-Base</option>
-                </select>
-            </div>
-            <div class="form-field">
-                <label for="newTaskType">Operation</label>
-                <select id="newTaskType" name="type">
-                    <option value="Deploy">Unicast deploy</option>
-                    <option value="Capture">Image capture</option>
-                </select>
-            </div>
-            <div class="tasks-modal-actions">
-                <button type="button" class="btn-secondary-outline" id="cancelCreateTaskBtn">Cancel</button>
-                <button type="submit" class="btn-primary-teal">Queue task</button>
-            </div>
-        </form>
-    </div>
-</div>
-
 <script>
 (function () {
-    const queueList = document.getElementById('activeQueueList');
-    const queueTitle = document.getElementById('activeQueueTitle');
-    const kpiActiveCount = document.getElementById('kpiActiveCount');
-    const kpiActiveSub = document.getElementById('kpiActiveSub');
-    const capQueued = document.getElementById('capQueued');
-    const capClients = document.getElementById('capClients');
-    const capBadgeWrap = document.getElementById('capBadgeWrap');
-    const modal = document.getElementById('createTaskModal');
-    const openModalBtn = document.getElementById('openCreateTaskBtn');
-    const closeModalBtn = document.getElementById('closeCreateTaskModal');
-    const cancelModalBtn = document.getElementById('cancelCreateTaskBtn');
-    const createForm = document.getElementById('createTaskForm');
-    const exportBtn = document.getElementById('exportHistoryBtn');
+    // Export historie (tabulka dokončených úloh)
+    document.getElementById('exportHistoryBtn')?.addEventListener('click', function () {
+        window.FogUI.exportTableToCsv('#recentCompletionsTable', 'fog-task-history-' + new Date().toISOString().slice(0, 10) + '.csv');
+    });
 
-    function recalculateCounters() {
-        if (!queueList) return;
-        const items = Array.from(queueList.querySelectorAll('.queue-item'));
-        const deploying = items.filter(el => el.dataset.status === 'deploying').length;
-        const queued = items.filter(el => el.dataset.status === 'queued').length;
-        const total = items.length;
-
-        if (queueTitle) {
-            queueTitle.textContent = 'Active queue · ' + total;
-        }
-        if (kpiActiveCount) {
-            kpiActiveCount.textContent = String(total);
-        }
-        if (kpiActiveSub) {
-            kpiActiveSub.textContent = `${deploying} deploying · ${queued} queued`;
-        }
-        if (capQueued) {
-            capQueued.textContent = queued === 1 ? '1 host' : `${queued} hosts`;
-        }
-        if (capClients) {
-            capClients.textContent = `${deploying} / 3`;
-        }
-        if (capBadgeWrap) {
-            if (deploying >= 3) {
-                capBadgeWrap.innerHTML = `<span class="status-pill status-pill-queued"><span class="status-dot status-dot-queued"></span><span>All slots in use</span></span>`;
-            } else {
-                capBadgeWrap.innerHTML = `<span class="status-pill status-pill-deploying"><span class="status-dot status-dot-deploying"></span><span>Slots available</span></span>`;
+    // Automatické obnovení průběhu (jen živý režim a jen když běží úlohy)
+    const hasActive = document.querySelectorAll('#activeQueueList .queue-item').length > 0;
+    if (!window.FOG.demo && hasActive) {
+        setInterval(function () {
+            const modalOpen = document.querySelector('.fx-modal-backdrop.is-open');
+            if (!modalOpen && document.visibilityState === 'visible') {
+                location.reload();
             }
-        }
-    }
-
-    function bindCancelButtons(root) {
-        root.querySelectorAll('[data-cancel-task]').forEach(btn => {
-            if (btn.dataset.bound === '1') return;
-            btn.dataset.bound = '1';
-            btn.addEventListener('click', function () {
-                const item = this.closest('.queue-item');
-                const hostName = this.dataset.hostName || 'task';
-                if (!item) return;
-                if (confirm(`Cancel task for ${hostName}?`)) {
-                    item.remove();
-                    recalculateCounters();
-                }
-            });
-        });
-    }
-
-    if (queueList) {
-        bindCancelButtons(queueList);
-    }
-
-    function toggleModal(show) {
-        if (!modal) return;
-        modal.hidden = !show;
-        if (show) {
-            const hostInput = document.getElementById('newTaskHost');
-            if (hostInput) hostInput.focus();
-        }
-    }
-
-    openModalBtn?.addEventListener('click', () => toggleModal(true));
-    closeModalBtn?.addEventListener('click', () => toggleModal(false));
-    cancelModalBtn?.addEventListener('click', () => toggleModal(false));
-    modal?.addEventListener('click', (e) => {
-        if (e.target === modal) toggleModal(false);
-    });
-
-    createForm?.addEventListener('submit', function (e) {
-        e.preventDefault();
-        const host = document.getElementById('newTaskHost').value.trim().toUpperCase();
-        const group = document.getElementById('newTaskGroup').value.trim();
-        const image = document.getElementById('newTaskImage').value;
-        const type = document.getElementById('newTaskType').value;
-
-        if (!host || !queueList) return;
-
-        const emptyState = queueList.querySelector('.queue-empty');
-        if (emptyState) emptyState.remove();
-
-        const modeText = type === 'Capture' ? 'Image capture · fog-primary' : 'Unicast deploy · fog-primary';
-        const card = document.createElement('div');
-        card.className = 'queue-item';
-        card.dataset.taskId = 'new-' + Date.now();
-        card.dataset.status = 'queued';
-        card.innerHTML = `
-            <div class="queue-item-top">
-                <span class="queue-host-icon" aria-hidden="true">
-                    <svg width="16" height="13" viewBox="0 0 16 13" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <rect x="0.8" y="0.8" width="14.4" height="9.2" rx="1.2" stroke="#AA6B08" stroke-width="1.4"/>
-                        <path d="M5.2 12.2H10.8M8 10V12.2" stroke="#AA6B08" stroke-width="1.4" stroke-linecap="round"/>
-                    </svg>
-                </span>
-                <span class="queue-host-name">${escapeHtml(host)}</span>
-                <span class="queue-host-group">${escapeHtml(group)}</span>
-                <span class="status-pill status-pill-queued">
-                    <span class="status-dot status-dot-queued"></span>
-                    <span>Queued</span>
-                </span>
-                <button type="button" class="queue-cancel-btn" data-cancel-task="${card.dataset.taskId}" data-host-name="${escapeHtml(host)}">Cancel</button>
-            </div>
-            <div class="queue-item-bottom">
-                <div class="queue-meta-col">
-                    <div class="queue-image-name">${escapeHtml(image)}</div>
-                    <div class="queue-mode-node">${escapeHtml(modeText)}</div>
-                </div>
-                <div class="queue-progress-col">
-                    <div class="queue-waiting-text">Waiting for an available imaging slot</div>
-                    <div class="queue-waiting-sub">Waiting for slot</div>
-                </div>
-                <div class="queue-eta-col">
-                    <div class="queue-eta-label">EST. REMAINING</div>
-                    <div class="queue-eta-value">Next available</div>
-                </div>
-            </div>
-        `;
-
-        queueList.appendChild(card);
-        bindCancelButtons(card);
-        recalculateCounters();
-        createForm.reset();
-        document.getElementById('newTaskGroup').value = 'Computer Lab B';
-        toggleModal(false);
-    });
-
-    exportBtn?.addEventListener('click', function () {
-        const table = document.getElementById('recentCompletionsTable');
-        if (!table) return;
-        const rows = Array.from(table.querySelectorAll('tr')).map(tr =>
-            Array.from(tr.querySelectorAll('th, td')).map(cell => {
-                const text = cell.innerText.trim().replace(/\s+/g, ' ');
-                return '"' + text.replace(/"/g, '""') + '"';
-            }).join(',')
-        );
-        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'fog-task-history-2026-10-24.csv';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-    });
-
-    function escapeHtml(str) {
-        return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+        }, 15000);
     }
 })();
 </script>

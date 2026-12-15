@@ -31,11 +31,13 @@ $serverMeta = is_array($data['server_meta'] ?? null) ? $data['server_meta'] : [
 ];
 ?>
 <div class="fd-page" id="docsPage">
+    <?php if ($fog->isDemoMode()): ?>
     <div class="demo-banner">
         <span class="demo-tag"><?= htmlspecialchars((string)$banner['badge'], ENT_QUOTES, 'UTF-8') ?></span>
         <span><?= htmlspecialchars((string)$banner['text'], ENT_QUOTES, 'UTF-8') ?></span>
         <span class="demo-time"><?= htmlspecialchars((string)$banner['meta'], ENT_QUOTES, 'UTF-8') ?></span>
     </div>
+    <?php endif; ?>
 
     <div class="page-header">
         <div>
