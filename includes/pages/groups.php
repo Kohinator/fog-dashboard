@@ -160,7 +160,7 @@ $serverMeta = $fogClient->serverMeta();
                 <div class="fg-card-name"><?= htmlspecialchars((string)$group['name'], ENT_QUOTES, 'UTF-8') ?></div>
                 <div class="fg-card-subnet fg-mono"><?= htmlspecialchars((string)$group['subnet'], ENT_QUOTES, 'UTF-8') ?></div>
               </div>
-              <div class="fg-card-dots" title="Group options">⋮</div>
+              <button type="button" class="fg-card-dots fx-dots" data-fog-menu="group" data-fog-row="group" title="Akce skupiny" aria-label="Akce skupiny">⋮</button>
             </div>
 
             <div class="fg-card-mid">
@@ -243,7 +243,7 @@ $serverMeta = $fogClient->serverMeta();
           </button>
         </div>
         <div class="fx-btn-row">
-          <button type="button" class="btn-sub" data-fog-action="groupAddHosts" data-fog-from="fogSelectedGroup">Add hosts</button>
+          <button type="button" class="btn-sub" data-fog-action="groupAddHosts" data-fog-from="fogSelectedGroup">Edit members</button>
           <button type="button" class="btn-sub" data-fog-action="groupSetImage" data-fog-from="fogSelectedGroup">Set image</button>
           <button type="button" class="btn-sub" data-fog-action="wolGroup" data-fog-from="fogSelectedGroup">Wake on LAN</button>
           <button type="button" class="btn-sub danger" data-fog-action="deleteGroup" data-fog-from="fogSelectedGroup">Delete</button>

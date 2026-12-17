@@ -152,7 +152,7 @@ $otherPct = min(100.0, max(0.0, ((float)($disk['other_gb'] ?? 0) / $totalGb) * 1
         <div class="card">
             <div class="card-header">
                 <span class="card-title">Storage groups</span>
-                <a href="?page=configuration" class="link-primary">Manage groups ↗</a>
+                <a href="<?= htmlspecialchars($fog->webUrl('node=storage'), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener" class="link-primary" title="Otevře správu storage ve webovém rozhraní FOG">Manage in FOG ↗</a>
             </div>
             <div class="fi-table-wrap">
                 <table class="fi-table">
@@ -188,14 +188,14 @@ $otherPct = min(100.0, max(0.0, ((float)($disk['other_gb'] ?? 0) / $totalGb) * 1
 
         <div class="card">
             <div class="card-header">
-                <span class="card-title">fog-primary · service health</span>
-                <a href="?page=reports" class="link-primary">View logs ↗</a>
+                <span class="card-title"><?= htmlspecialchars((string)($serverMeta['node'] ?? 'FOG server'), ENT_QUOTES, 'UTF-8') ?> · service health</span>
+                <a href="<?= htmlspecialchars($fog->webUrl('node=about&sub=logviewer'), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener" class="link-primary" title="Log viewer ve webovém rozhraní FOG">View logs ↗</a>
             </div>
             <div class="fs-services-body">
                 <?php foreach ($services as $svc): ?>
                     <div class="fs-service-row">
                         <span class="fs-service-name"><?= htmlspecialchars((string)($svc['name'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
-                        <span class="fs-service-status is-ok">• <?= htmlspecialchars((string)($svc['status'] ?? 'Healthy'), ENT_QUOTES, 'UTF-8') ?></span>
+                        <span class="fs-service-status <?= ($svc['tone'] ?? 'ok') === 'ok' ? 'is-ok' : 'is-warn' ?>">• <?= htmlspecialchars((string)($svc['status'] ?? 'Healthy'), ENT_QUOTES, 'UTF-8') ?></span>
                     </div>
                 <?php endforeach; ?>
                 <div class="fs-service-foot mono"><?= htmlspecialchars($servicesFooter, ENT_QUOTES, 'UTF-8') ?></div>
@@ -207,7 +207,7 @@ $otherPct = min(100.0, max(0.0, ((float)($disk['other_gb'] ?? 0) / $totalGb) * 1
         <div class="card">
             <div class="card-header">
                 <span class="card-title"><?= htmlspecialchars((string)($disk['title'] ?? 'fog-primary · disk allocation'), ENT_QUOTES, 'UTF-8') ?></span>
-                <a href="?page=reports" class="link-primary">View filesystem ↗</a>
+                <a href="<?= htmlspecialchars($fog->webUrl('node=storage'), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener" class="link-primary" title="Storage nody ve webovém rozhraní FOG">Storage nodes in FOG ↗</a>
             </div>
             <div class="fs-disk-body">
                 <div class="fs-stacked-bar">

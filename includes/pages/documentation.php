@@ -45,8 +45,8 @@ $serverMeta = is_array($data['server_meta'] ?? null) ? $data['server_meta'] : [
             <p class="page-subtitle">Practical guides for network boot, imaging and day-to-day FOG administration.</p>
         </div>
         <div class="header-buttons">
-            <a href="https://wiki.fogproject.org/" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">
-                <span>FOG project wiki ↗</span>
+            <a href="https://docs.fogproject.org/" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">
+                <span>FOG documentation ↗</span>
             </a>
         </div>
     </div>
@@ -96,7 +96,7 @@ $serverMeta = is_array($data['server_meta'] ?? null) ? $data['server_meta'] : [
                         <p class="fd-guide-desc"><?= htmlspecialchars((string)($wf['desc'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p>
                         <div class="fd-guide-foot">
                             <span class="fd-guide-tag fg-mono"><?= htmlspecialchars((string)($wf['tag'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
-                            <a href="<?= htmlspecialchars((string)($wf['url'] ?? '?page=overview'), ENT_QUOTES, 'UTF-8') ?>" class="fd-guide-link">Read guide ↗</a>
+                            <a href="<?= htmlspecialchars((string)($wf['url'] ?? '?page=overview'), ENT_QUOTES, 'UTF-8') ?>" class="fd-guide-link"><?= htmlspecialchars((string)($wf['link_label'] ?? ('Open ' . ucfirst((string)preg_replace('/^.*page=([a-z]+).*$/', '$1', (string)($wf['url'] ?? 'page=overview'))))), ENT_QUOTES, 'UTF-8') ?> →</a>
                         </div>
                     </article>
                 <?php endforeach; ?>
@@ -111,7 +111,7 @@ $serverMeta = is_array($data['server_meta'] ?? null) ? $data['server_meta'] : [
         <aside class="fd-side-col">
             <div class="card">
                 <div class="card-header">
-                    <span class="card-title">Your demo environment</span>
+                    <span class="card-title"><?= $fog->isDemoMode() ? 'Your demo environment' : 'Your FOG server' ?></span>
                 </div>
                 <div class="fc-side-body">
                     <div class="fc-side-kv">
@@ -148,7 +148,7 @@ $serverMeta = is_array($data['server_meta'] ?? null) ? $data['server_meta'] : [
                 <div class="fc-links-body">
                     <div class="fc-links-foot">Search community solutions and include your FOG version, client type and task log when asking for help.</div>
                     <a href="https://forums.fogproject.org/" target="_blank" rel="noopener noreferrer" class="fc-doc-link">FOG community forums ↗</a>
-                    <a href="?page=configuration" class="fc-doc-link">Release notes for v1.5.10 ↗</a>
+                    <a href="https://github.com/FOGProject/fogproject/releases" target="_blank" rel="noopener noreferrer" class="fc-doc-link">FOG release notes ↗</a>
                 </div>
             </div>
         </aside>

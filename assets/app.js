@@ -404,7 +404,8 @@
             ], {}, { submitLabel: 'Spustit deploy' });
         },
         groupAddHosts(g) {
-            apiForm('Přidat hosty do skupiny · ' + nameOf(g), 'group_add_hosts', [
+            apiForm('Členové skupiny · ' + nameOf(g), 'group_add_hosts', [
+                { type: 'info', html: 'Zaškrtnutí hosté budou ve skupině, <strong>odškrtnutí se ze skupiny odeberou</strong> (z FOG se nesmažou).' },
                 { name: 'host_ids', label: 'Hosté', type: 'multi', list: 'hosts', value: g.host_ids || [] },
             ], { id: idOf(g) }, { submitLabel: 'Uložit členy' });
         },
@@ -611,6 +612,168 @@
         fn(item, el.dataset.fogArg);
     });
 
+    // =========================================================================
+    // 5b. Menu u tří teček (⋮) v tabulkách a kartách
+    //     <button class="fx-dots" data-fog-menu="host" data-fog-item='{...}'>⋮</button>
+    //     Položku lze předat i přes data-fog-row="image" (JSON v data-image na řádku)
+    //     nebo data-fog-id + window.fogItems[typ] (pole položek stránky).
+    // =========================================================================
+    const SEL = '@select';
+    const MENUS = {
+        host: [
+            ['Zobrazit detail', SEL],
+            ['Deploy image', 'deployHost'],
+            ['Capture image', 'captureHost'],
+            ['Upravit hosta', 'editHost'],
+            ['Wake-on-LAN', 'wolHost'],
+            ['Inventura hardwaru', 'inventoryHost'],
+            ['Nasadit snapiny', 'snapinsHost'],
+            ['Zrušit aktivní úlohu', (h) => A.cancelTask({ id: h.task_id, host: h.name }), (h) => Number(h.task_id) > 0],
+            '-',
+            ['Smazat hosta', 'deleteHost', null, true],
+        ],
+        group: [
+            ['Zobrazit detail', SEL],
+            ['Deploy na skupinu', 'deployGroup'],
+            ['Přidat / odebrat hosty', 'groupAddHosts'],
+            ['Nastavit image', 'groupSetImage'],
+            ['Wake-on-LAN', 'wolGroup'],
+            ['Upravit skupinu', 'editGroup'],
+            ['Zobrazit hosty skupiny', (g) => { location.href = 'index.php?page=hosts&group=' + encodeURIComponent(g.name || ''); }],
+            '-',
+            ['Smazat skupinu', 'deleteGroup', null, true],
+        ],
+        image: [
+            ['Zobrazit detail', SEL],
+            ['Nasadit image', 'deployImage'],
+            ['Capture do image', 'captureImage'],
+            ['Upravit image', 'editImage'],
+            '-',
+            ['Smazat image', 'deleteImage', null, true],
+        ],
+        snapin: [
+            ['Zobrazit detail', SEL],
+            ['Nasadit hned', (s) => A.assignSnapin(s, true)],
+            ['Přiřadit hostům / skupině', (s) => A.assignSnapin(s, false)],
+            ['Upravit snapin', 'editSnapin'],
+            '-',
+            ['Smazat snapin', 'deleteSnapin', null, true],
+        ],
+        printer: [
+            ['Zobrazit detail', SEL],
+            ['Upravit tiskárnu', 'editPrinter'],
+            ['Přiřadit hostům / skupině', 'assignPrinter'],
+            '-',
+            ['Smazat tiskárnu', 'deletePrinter', null, true],
+        ],
+        user: [
+            ['Zobrazit detail', SEL],
+            ['Upravit uživatele', 'editUser'],
+            ['Nastavit nové heslo', 'resetPassword'],
+            ['Historie přihlášení', 'userAudit'],
+            '-',
+            ['Smazat uživatele', 'deleteUser', null, true],
+        ],
+    };
+
+    const menuEl = document.createElement('div');
+    menuEl.className = 'fx-menu';
+    menuEl.setAttribute('role', 'menu');
+    document.body.appendChild(menuEl);
+    let menuOwner = null;
+
+    function closeMenu() {
+        menuEl.classList.remove('is-open');
+        menuEl.innerHTML = '';
+        if (menuOwner) menuOwner.classList.remove('is-active');
+        menuOwner = null;
+    }
+
+    function menuItemOf(el) {
+        if (el.dataset.fogItem) {
+            try { return JSON.parse(el.dataset.fogItem); } catch (err) { /* další možnost */ }
+        }
+        if (el.dataset.fogRow) {
+            const attr = 'data-' + el.dataset.fogRow;
+            const row = el.closest('[' + attr + ']');
+            if (row) {
+                try { return JSON.parse(row.getAttribute(attr)); } catch (err) { /* další možnost */ }
+            }
+        }
+        const list = (window.fogItems || {})[el.dataset.fogMenu];
+        if (Array.isArray(list)) {
+            return list.find((x) => String(x.id) === String(el.dataset.fogId)) || null;
+        }
+        return null;
+    }
+
+    function openMenu(el) {
+        const type = el.dataset.fogMenu;
+        const def = MENUS[type];
+        const item = menuItemOf(el);
+        if (!def || !item) { toast('Pro tuto položku nejsou dostupné akce.', 'error'); return; }
+        closeMenu();
+        menuOwner = el;
+        el.classList.add('is-active');
+        const entries = [];
+        def.forEach((d) => {
+            if (d === '-') { entries.push('<div class="fx-menu-sep" role="separator"></div>'); return; }
+            const [label, , cond, danger] = d;
+            if (typeof cond === 'function' && !cond(item)) return;
+            entries.push(`<button type="button" role="menuitem" class="fx-menu-item${danger ? ' is-danger' : ''}" data-idx="${def.indexOf(d)}">${esc(label)}</button>`);
+        });
+        menuEl.innerHTML = `<div class="fx-menu-title">${esc(nameOf(item))}</div>` + entries.join('');
+        menuEl.querySelectorAll('.fx-menu-item').forEach((btn) => btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const action = def[Number(btn.dataset.idx)][1];
+            const owner = menuOwner;
+            closeMenu();
+            if (action === SEL) {
+                const row = owner && owner.closest('tr, [data-group], [data-host-id]');
+                if (row) row.click();
+            } else if (typeof action === 'function') {
+                action(item);
+            } else if (typeof A[action] === 'function') {
+                A[action](item);
+            }
+        }));
+        // umístění pod tlačítko (a nad něj, když dole není místo)
+        menuEl.classList.add('is-open');
+        const r = el.getBoundingClientRect();
+        const mw = menuEl.offsetWidth;
+        const mh = menuEl.offsetHeight;
+        let left = Math.min(window.innerWidth - mw - 8, Math.max(8, r.right - mw));
+        let top = r.bottom + 4;
+        if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+        menuEl.style.left = left + 'px';
+        menuEl.style.top = top + 'px';
+        menuEl.querySelector('.fx-menu-item')?.focus();
+    }
+
+    // Zachytávací fáze: klik na ⋮ nesmí zároveň vybrat/otevřít řádek.
+    document.addEventListener('click', (e) => {
+        const trg = e.target.closest('[data-fog-menu]');
+        if (trg) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (menuOwner === trg) closeMenu(); else openMenu(trg);
+            return;
+        }
+        if (menuEl.classList.contains('is-open') && !e.target.closest('.fx-menu')) closeMenu();
+    }, true);
+    document.addEventListener('keydown', (e) => {
+        if (!menuEl.classList.contains('is-open')) return;
+        if (e.key === 'Escape') { const o = menuOwner; closeMenu(); o?.focus(); }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const items = Array.from(menuEl.querySelectorAll('.fx-menu-item'));
+            const i = items.indexOf(document.activeElement);
+            items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+        }
+    });
+    window.addEventListener('resize', closeMenu);
+    document.addEventListener('scroll', closeMenu, true);
+
     // Overview: tlačítka v inspektoru vybraného hosta
     window.triggerHostAction = function (action) {
         const h = window.fogSelectedHost || {};
@@ -636,6 +799,23 @@
             exportTableToCsv(table, `fog-${panelName}-${today()}.csv`);
         });
     });
+
+    // Odkazy z vyhledávání: ?select=ID vybere položku na stránce (image, skupina, snapin, tiskárna, uživatel)
+    const selectId = new URLSearchParams(location.search).get('select');
+    if (selectId) {
+        window.addEventListener('load', () => {
+            const sid = CSS.escape(selectId);
+            const byJson = (attr) => Array.from(document.querySelectorAll('[' + attr + ']')).find((el) => {
+                try { return String(JSON.parse(el.getAttribute(attr)).id) === selectId; } catch (err) { return false; }
+            });
+            const target = document.querySelector(`tr[data-snapin-id="${sid}"], tr[data-printer-id="${sid}"], tr[data-user-id="${sid}"]`)
+                || byJson('data-image') || byJson('data-group');
+            if (target) {
+                target.click();
+                target.scrollIntoView({ block: 'nearest' });
+            }
+        });
+    }
 
     // Documentation: "Read guide" → otevře oficiální dokumentaci FOG
     document.querySelectorAll('.fd-guide-card a').forEach((link) => {

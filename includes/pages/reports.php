@@ -359,6 +359,10 @@ $succPct = round(($succCount / $outSum) * 100, 1);
         });
     });
 
+    // ?tab=audit apod. otevře rovnou danou záložku
+    const wantTab = new URLSearchParams(location.search).get('tab');
+    if (wantTab) document.querySelector(`.fr-tab[data-tab="${CSS.escape(wantTab)}"]`)?.click();
+
     document.getElementById('btnScheduleReport')?.addEventListener('click', () => {
         window.FogUI.openModal({
             title: 'Plánované reporty',

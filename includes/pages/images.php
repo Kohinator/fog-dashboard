@@ -149,7 +149,7 @@ $selectedImage = $images[0] ?? [
                                 <span class="fi-badge fi-badge--archived"><span class="fi-badge-dot"></span>Archived</span>
                             <?php endif; ?>
                         </td>
-                        <td class="fi-td-dots">⋮</td>
+                        <td class="fi-td-dots"><button type="button" class="fx-dots" data-fog-menu="image" data-fog-row="image" title="Akce" aria-label="Akce">⋮</button></td>
                     </tr>
                     <?php endforeach; ?>
                 </tbody>

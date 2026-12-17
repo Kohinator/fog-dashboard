@@ -2225,6 +2225,7 @@ class FogClient
         }
 
         $overview =$this->getOverviewData();
+        $meta = $this->serverMeta();
 
         return [
             'counts' => $overview['counts'],
@@ -2234,7 +2235,7 @@ class FogClient
                 'meta' => 'LIVE · FOG API',
             ],
             'hero' => [
-                'eyebrow' => 'FOG PROJECT · v1.5.10',
+                'eyebrow' => 'FOG PROJECT · ' . $meta['version'],
                 'title' => 'From PXE boot to a ready-to-use PC.',
                 'subtitle' => 'Find the workflow, setting or troubleshooting step you need.',
             ],
@@ -2285,7 +2286,7 @@ class FogClient
                 [
                     'title' => 'Configure DHCP & PXE',
                     'read_time' => '10 min read',
-                    'desc' => 'Set the boot server to 10.0.0.1. Use ipxe.efi for UEFI clients and undionly.kpxe for legacy BIOS.',
+                    'desc' => 'Set the DHCP boot server (option 66) to ' . $meta['ip'] . '. Use ipxe.efi for UEFI clients and undionly.kpxe for legacy BIOS.',
                     'tag' => 'NETWORK BOOT',
                     'topic' => 'network-boot',
                     'url' => '?page=configuration',
@@ -2304,23 +2305,18 @@ class FogClient
                 'text' => 'Imaging replaces data on the destination disk. Verify the selected host, assigned image and backup requirements before starting a deployment.',
             ],
             'environment' => [
-                'server' => 'fog-primary',
-                'boot_server' => '10.0.0.1',
-                'version' => 'v1.5.10',
+                'server' => $meta['node'],
+                'boot_server' => $meta['ip'],
+                'version' => $meta['version'],
                 'inventory' => ($overview['counts']['hosts'] ?? 0) . ' hosts · ' . ($overview['counts']['groups'] ?? 0) . ' groups',
-                'footnote' => 'Live FOG API telemetry active.',
+                'footnote' => 'Live data from the FOG API.',
             ],
             'network_ref' => [
                 ['label' => 'Web console', 'proto' => 'TCP 80 / 443'],
                 ['label' => 'TFTP boot', 'proto' => 'UDP 69'],
                 ['label' => 'NFS images', 'proto' => 'TCP / UDP 2049'],
             ],
-            'server_meta' => [
-                'node' => 'fog-primary',
-                'ip' => '10.0.0.1',
-                'version' => 'v1.5.10',
-                'label' => 'LIVE FOG API CONNECTED',
-            ],
+            'server_meta' => $meta,
         ];
     }
 
@@ -2978,7 +2974,40 @@ class FogClient
             }
         }
         $label = $this->lastError === '' ? 'LIVE FOG API · CONNECTED' : 'FOG API · CONNECTION ERROR';
-        return ['node' => $node, 'ip' => $ip, 'version' => 'FOG API', 'label' => $label];
+        return ['node' => $node, 'ip' => $ip, 'version' => $this->serverVersion(), 'label' => $label];
+    }
+
+    private ?string $versionCache = null;
+
+    /** Verze FOG serveru (fog/service/getversion.php), jinak „FOG API“. */
+    public function serverVersion(): string
+    {
+        if ($this->versionCache !== null) {
+            return $this->versionCache;
+        }
+        $this->versionCache = 'FOG API';
+        if ($this->demoMode || $this->serverDown || !function_exists('curl_init')) {
+            return $this->versionCache;
+        }
+        $ch = curl_init($this->baseUrl . '/fog/service/getversion.php');
+        if ($ch === false) {
+            return $this->versionCache;
+        }
+        $verify = defined('FOG_VERIFY_SSL') && constant('FOG_VERIFY_SSL');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT => 4,
+            CURLOPT_SSL_VERIFYPEER => $verify,
+            CURLOPT_SSL_VERIFYHOST => $verify ? 2 : 0,
+        ]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if (is_string($body) && $code === 200 && preg_match('/^\s*(\d+\.\d+(?:\.\d+)*(?:[-.][A-Za-z0-9]+)?)\s*$/', $body, $m)) {
+            $this->versionCache = 'v' . $m[1];
+        }
+        return $this->versionCache;
     }
 
     // =====================================================================
@@ -3296,6 +3325,61 @@ class FogClient
             $added++;
         }
         return ['ok' => true, 'message' => "Do skupiny přidáno {$added} hostů (" . (count($hostIds) - $added) . ' už v ní bylo).'];
+    }
+
+    /**
+     * Nastaví členy skupiny přesně podle seznamu: chybějící přidá, nezaškrtnuté odebere.
+     *
+     * @param array<int, int> $hostIds
+     * @return array{ok: bool, message: string}
+     */
+    public function setGroupMembers(int $groupId, array $hostIds): array
+    {
+        if ($groupId <= 0) {
+            return ['ok' => false, 'message' => 'Vyberte skupinu.'];
+        }
+        $wanted = array_values(array_unique(array_filter(array_map('intval', $hostIds))));
+        if ($this->demoMode) {
+            return ['ok' => true, 'message' => 'Skupina má teď ' . count($wanted) . ' členů (Demo režim – na server se nic neodeslalo.)'];
+        }
+        $current = [];
+        foreach ($this->listItems('groupassociation') as $a) {
+            if ((int)($a['groupID'] ?? 0) === $groupId) {
+                $current[(int)($a['hostID'] ?? 0)] = (int)($a['id'] ?? 0);
+            }
+        }
+        $added = 0;
+        $removed = 0;
+        foreach ($wanted as $hid) {
+            if (isset($current[$hid])) {
+                continue;
+            }
+            $this->request('groupassociation/create', 'POST', ['hostID' => $hid, 'groupID' => $groupId]);
+            if (!$this->lastOk()) {
+                return ['ok' => false, 'message' => "Přidání hosta #{$hid} selhalo: " . $this->lastError];
+            }
+            $added++;
+        }
+        foreach ($current as $hid => $assocId) {
+            if (in_array($hid, $wanted, true) || $assocId <= 0) {
+                continue;
+            }
+            $this->request("groupassociation/{$assocId}/delete", 'DELETE');
+            if (!$this->lastOk()) {
+                return ['ok' => false, 'message' => "Odebrání hosta #{$hid} selhalo: " . $this->lastError];
+            }
+            $removed++;
+        }
+        if ($added === 0 && $removed === 0) {
+            return ['ok' => true, 'message' => 'Beze změny – členové skupiny zůstávají stejní.'];
+        }
+        return ['ok' => true, 'message' => "Členové skupiny uloženi: přidáno {$added}, odebráno {$removed}."];
+    }
+
+    /** Odkaz do původního webového rozhraní FOG (pro věci, které dashboard nespravuje). */
+    public function webUrl(string $query = ''): string
+    {
+        return $this->baseUrl . '/fog/management/index.php' . ($query !== '' ? '?' . $query : '');
     }
 
     /**

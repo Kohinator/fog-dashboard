@@ -155,7 +155,7 @@ if (!is_string($snapinsJson)) {
                                     <?= htmlspecialchars((string)($sp['state'] ?? 'Ready'), ENT_QUOTES, 'UTF-8') ?>
                                 </span>
                             </td>
-                            <td class="fi-td-dots">⋮</td>
+                            <td class="fi-td-dots"><button type="button" class="fx-dots" data-fog-menu="snapin" data-fog-id="<?= (int)($sp['id'] ?? 0) ?>" title="Akce" aria-label="Akce">⋮</button></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
@@ -267,6 +267,7 @@ if (!is_string($snapinsJson)) {
 <script>
 (function() {
     const snapins = <?= $snapinsJson ?>;
+    window.fogItems = Object.assign(window.fogItems || {}, { snapin: snapins });
     if (!Array.isArray(snapins) || snapins.length === 0) return;
 
     let selectedId = snapins[0] ? snapins[0].id : 0;
@@ -359,7 +360,7 @@ if (!is_string($snapinsJson)) {
                         ${escapeHtml(item.state)}
                     </span>
                 </td>
-                <td class="fi-td-dots">⋮</td>
+                <td class="fi-td-dots"><button type="button" class="fx-dots" data-fog-menu="snapin" data-fog-id="${item.id}" title="Akce" aria-label="Akce">⋮</button></td>
             </tr>`;
         }).join('');
 

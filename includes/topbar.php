@@ -91,7 +91,8 @@ if (isset($fog) && $fog instanceof FogClient) {
                     <div class="topbar-user-meta-role fg-mono"><?= $isLoggedIn ? 'Role: ' . htmlspecialchars($currentUser['role'], ENT_QUOTES, 'UTF-8') : 'Session inactive' ?></div>
                 </div>
                 <div class="topbar-menu-divider"></div>
-                <a href="index.php?page=users" class="topbar-menu-item" role="menuitem">Account &amp; users</a>
+                <a href="index.php?page=configuration#accounts" class="topbar-menu-item" role="menuitem">Dashboard accounts</a>
+                <a href="index.php?page=users" class="topbar-menu-item" role="menuitem">FOG users</a>
                 <a href="index.php?page=configuration" class="topbar-menu-item" role="menuitem">FOG configuration</a>
                 <div class="topbar-menu-divider"></div>
                 <?php if ($isLoggedIn): ?>
@@ -217,10 +218,10 @@ if (isset($fog) && $fog instanceof FogClient) {
                 const enc = encodeURIComponent;
                 dynamicItems = []
                     .concat((l.hosts || []).map(function(x) { return { title: x.name, meta: 'Host', url: 'index.php?page=hosts&host_id=' + x.id }; }))
-                    .concat((l.groups || []).map(function(x) { return { title: x.name, meta: 'Group', url: 'index.php?page=hosts&group=' + enc(x.name) }; }))
-                    .concat((l.images || []).map(function(x) { return { title: x.name, meta: 'Image', url: 'index.php?page=images' }; }))
-                    .concat((l.snapins || []).map(function(x) { return { title: x.name, meta: 'Snapin', url: 'index.php?page=snapins' }; }))
-                    .concat((l.printers || []).map(function(x) { return { title: x.name, meta: 'Printer', url: 'index.php?page=printers' }; }));
+                    .concat((l.groups || []).map(function(x) { return { title: x.name, meta: 'Group', url: 'index.php?page=groups&select=' + x.id }; }))
+                    .concat((l.images || []).map(function(x) { return { title: x.name, meta: 'Image', url: 'index.php?page=images&select=' + x.id }; }))
+                    .concat((l.snapins || []).map(function(x) { return { title: x.name, meta: 'Snapin', url: 'index.php?page=snapins&select=' + x.id }; }))
+                    .concat((l.printers || []).map(function(x) { return { title: x.name, meta: 'Printer', url: 'index.php?page=printers&select=' + x.id }; }));
                 renderSearchResults();
             });
         }

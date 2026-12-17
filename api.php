@@ -165,7 +165,7 @@ try {
         'group_deploy' => $fog->deployGroup($int('id'), $int('image_id'), $str('mode') === 'multicast'),
         'group_wol' => $fog->groupTask($int('id'), FogClient::TASK_WAKEUP),
         'group_set_image' => $fog->setGroupImage($int('id'), $int('image_id')),
-        'group_add_hosts' => $fog->assignHostsToGroup($ids('host_ids'), $int('id')),
+        'group_add_hosts' => $fog->setGroupMembers($int('id'), $ids('host_ids')),
         'group_remove_host' => $fog->removeHostFromGroup($int('host_id'), $int('id')),
 
         // --- image ---

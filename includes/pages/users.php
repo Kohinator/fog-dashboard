@@ -116,7 +116,7 @@ if (!is_string($usersJson)) {
     <div class="card">
         <div class="card-header">
             <span class="card-title">User directory</span>
-            <a href="?page=reports" class="link-primary">Access review · 24 Oct 2026</a>
+            <a href="?page=reports&amp;tab=audit" class="link-primary">Audit history ↗</a>
         </div>
         <div class="fi-table-wrap">
             <table class="fi-table" id="usersTable">
@@ -146,7 +146,7 @@ if (!is_string($usersJson)) {
                                     <?= htmlspecialchars((string)($u['state'] ?? 'Active'), ENT_QUOTES, 'UTF-8') ?>
                                 </span>
                             </td>
-                            <td class="fi-td-dots">⋮</td>
+                            <td class="fi-td-dots"><button type="button" class="fx-dots" data-fog-menu="user" data-fog-id="<?= (int)($u['id'] ?? 0) ?>" title="Akce" aria-label="Akce">⋮</button></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
@@ -158,7 +158,7 @@ if (!is_string($usersJson)) {
         <div class="card">
             <div class="card-header">
                 <span class="card-title">Role permissions</span>
-                <a href="?page=configuration" class="link-primary">Review policy ↗</a>
+                <a href="<?= htmlspecialchars($fog->webUrl('node=user'), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener" class="link-primary" title="Uživatelé ve webovém rozhraní FOG">Manage in FOG ↗</a>
             </div>
             <div class="fi-table-wrap">
                 <table class="fi-table fu-perm-table">
@@ -233,6 +233,7 @@ if (!is_string($usersJson)) {
 <script>
 (function() {
     const users = <?= $usersJson ?>;
+    window.fogItems = Object.assign(window.fogItems || {}, { user: users });
     if (!Array.isArray(users) || users.length === 0) return;
 
     let selectedId = users[0] ? users[0].id : 0;
@@ -310,7 +311,7 @@ if (!is_string($usersJson)) {
                         ${escapeHtml(u.state)}
                     </span>
                 </td>
-                <td class="fi-td-dots">⋮</td>
+                <td class="fi-td-dots"><button type="button" class="fx-dots" data-fog-menu="user" data-fog-id="${u.id}" title="Akce" aria-label="Akce">⋮</button></td>
             </tr>`;
         }).join('');
 

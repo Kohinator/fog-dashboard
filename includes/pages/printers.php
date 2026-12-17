@@ -144,7 +144,7 @@ if (!is_string($printersJson)) {
                                     <td><?= htmlspecialchars((string)($pr['model'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
                                     <td class="fg-mono fi-td-mono"><?= htmlspecialchars((string)($pr['address_queue'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
                                     <td class="fg-mono fi-td-mono"><?= htmlspecialchars((string)($pr['assignment'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
-                                    <td class="fi-td-dots">⋮</td>
+                                    <td class="fi-td-dots"><button type="button" class="fx-dots" data-fog-menu="printer" data-fog-id="<?= (int)($pr['id'] ?? 0) ?>" title="Akce" aria-label="Akce">⋮</button></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -266,6 +266,7 @@ if (!is_string($printersJson)) {
 <script>
 (function() {
     const printers = <?= $printersJson ?>;
+    window.fogItems = Object.assign(window.fogItems || {}, { printer: printers });
     if (!Array.isArray(printers) || printers.length === 0) return;
 
     let selectedId = printers[0] ? printers[0].id : 0;
@@ -348,7 +349,7 @@ if (!is_string($printersJson)) {
                 <td>${escapeHtml(item.model)}</td>
                 <td class="fg-mono fi-td-mono">${escapeHtml(item.address_queue)}</td>
                 <td class="fg-mono fi-td-mono">${escapeHtml(item.assignment)}</td>
-                <td class="fi-td-dots">⋮</td>
+                <td class="fi-td-dots"><button type="button" class="fx-dots" data-fog-menu="printer" data-fog-id="${item.id}" title="Akce" aria-label="Akce">⋮</button></td>
             </tr>`;
         }).join('');
 

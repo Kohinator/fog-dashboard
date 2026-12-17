@@ -197,7 +197,7 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
             <svg width="12" height="12" viewBox="0 0 16 17" fill="none">
                 <path d="M1.5 5.5L8 12L14.5 5.5" stroke="#202B33" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
-            More filters
+            Apply filters
         </button>
     <?php endif; ?>
 </form>
@@ -250,7 +250,7 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
                                 <tr class="host-row <?= $isSelected ? 'selected' : '' ?>"
                                     onclick="window.location.href='<?= htmlspecialchars($rowUrl, ENT_QUOTES) ?>'">
                                     <?php if ($bulkMode): ?>
-                                        <td onclick="event.stopPropagation();">
+                                        <td class="fx-cb-cell" onclick="event.stopPropagation(); if (event.target === this) { this.querySelector('input').click(); }">
                                             <input type="checkbox" name="selected_hosts[]" class="host-bulk-cb" value="<?= (int)$h['id'] ?>">
                                         </td>
                                     <?php endif; ?>
@@ -267,7 +267,7 @@ $buildUrl = static function (array $overrides = []) use ($searchQuery, $selected
                                             <?= $statusLabel ?>
                                         </span>
                                     </td>
-                                    <td class="row-menu-cell">⋮</td>
+                                    <td class="row-menu-cell" onclick="event.stopPropagation(); if (event.target === this) { this.querySelector('.fx-dots').click(); }"><button type="button" class="fx-dots" data-fog-menu="host" data-fog-item="<?= htmlspecialchars((string)json_encode($h), ENT_QUOTES, 'UTF-8') ?>" title="Akce" aria-label="Akce">⋮</button></td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php endif; ?>
